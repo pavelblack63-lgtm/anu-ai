@@ -1,0 +1,121 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 10% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 10%;
+    --primary: 335 60% 38%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 5% 96%;
+    --secondary-foreground: 240 6% 10%;
+    --muted: 240 5% 96%;
+    --muted-foreground: 240 4% 42%;
+    --accent: 335 45% 96%;
+    --accent-foreground: 335 60% 30%;
+    --destructive: 0 72% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 6% 90%;
+    --input: 240 6% 88%;
+    --ring: 335 60% 38%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 240 10% 6%;
+    --foreground: 0 0% 96%;
+    --card: 240 8% 9%;
+    --card-foreground: 0 0% 96%;
+    --primary: 335 70% 62%;
+    --primary-foreground: 240 10% 8%;
+    --secondary: 240 6% 14%;
+    --secondary-foreground: 0 0% 96%;
+    --muted: 240 6% 14%;
+    --muted-foreground: 240 5% 64%;
+    --accent: 335 30% 18%;
+    --accent-foreground: 335 70% 86%;
+    --destructive: 0 62% 46%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 6% 18%;
+    --input: 240 6% 20%;
+    --ring: 335 70% 62%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-border;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+@layer components {
+  .tiptap p {
+    @apply mb-2;
+  }
+
+  .tiptap h2 {
+    @apply mb-2 text-lg font-semibold;
+  }
+
+  .tiptap h3 {
+    @apply mb-2 text-base font-semibold;
+  }
+
+  .tiptap ul {
+    @apply my-2 list-disc pl-5;
+  }
+
+  .tiptap ol {
+    @apply my-2 list-decimal pl-5;
+  }
+
+  .tiptap blockquote {
+    @apply my-2 border-l-2 border-primary/40 pl-3 text-muted-foreground;
+  }
+
+  .tiptap code {
+    @apply rounded bg-muted px-1 py-0.5 font-mono text-[13px];
+  }
+
+  .tiptap pre {
+    @apply my-2 overflow-x-auto rounded bg-muted p-2 font-mono text-[13px];
+  }
+
+  .tiptap a {
+    @apply text-primary underline underline-offset-2;
+  }
+
+  .tiptap p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    @apply pointer-events-none float-left h-0 text-muted-foreground;
+  }
+}

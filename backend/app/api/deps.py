@@ -1,0 +1,285 @@
+"""FastAPI-зависимости для внешних адаптеров.
+
+Адаптеры создаются лениво и кэшируются. В тестах подменяются через
+`app.dependency_overrides`, поэтому живые ключи не нужны.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.adapters.hermes.http_adapter import HttpHermesAdapter
+from app.adapters.llm.openai_compatible import OpenAICompatibleAdapter
+from app.adapters.media.anymodel import AnymodelImageAdapter
+from app.adapters.media.base import ImageGenerationProvider, ImageSearchProvider
+from app.adapters.storage.local import LocalStorageAdapter
+from app.adapters.telegram.http_bot import HttpTelegramBot
+from app.adapters.telegram.http_publisher import HttpTelegramPublisher
+from app.agents.orchestrator import Orchestrator
+from app.core.config import get_settings
+from app.core.security import SecurityConfigError, TokenError, decode_access_token
+from app.db.session import get_session
+from app.domain.models import User
+from app.services.auth import get_user_roles
+
+
+@lru_cache(maxsize=1)
+def get_hermes_adapter() -> HttpHermesAdapter:
+    """Hermes через документированный HTTP API server."""
+    settings = get_settings()
+    return HttpHermesAdapter(
+        settings.hermes_base_url,
+        api_key=settings.hermes_api_key,
+        timeout=settings.hermes_task_timeout,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_hermes_health_adapter() -> HttpHermesAdapter:
+    """Короткий таймаут для health-проб (не блокирует мониторинг)."""
+    settings = get_settings()
+    return HttpHermesAdapter(
+        settings.hermes_base_url,
+        api_key=settings.hermes_api_key,
+        timeout=3.0,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_llm_adapter() -> OpenAICompatibleAdapter | None:
+    """Прямой LLM-провайдер (fallback, ADR-006).
+
+    Если настроены AnyModel ключи и базовый URL, использует их как единственный
+    провайдер для текста/эмбеддингов; иначе — стандартные llm_base_url/llm_api_key.
+    """
+    settings = get_settings()
+    base_url = settings.anymodel_base_url or settings.llm_base_url
+    api_key = settings.anymodel_api_key or settings.llm_api_key
+    text_model = settings.anymodel_text_model or settings.llm_model_text
+    embedding_model = settings.anymodel_embedding_model or settings.llm_model_embedding
+    if not base_url or not api_key:
+        return None
+    return OpenAICompatibleAdapter(
+        base_url,
+        api_key,
+        text_model=text_model,
+        embedding_model=embedding_model,
+        timeout=settings.llm_timeout_seconds,
+    )
+
+
+def get_prompts_dir() -> Path:
+    """Каталог промптов ролей (<корень проекта>/prompts)."""
+    settings = get_settings()
+    if settings.prompts_dir:
+        return Path(settings.prompts_dir)
+    # backend/app/api/deps.py → parents[3] == корень проекта
+    return Path(__file__).resolve().parents[3] / "prompts"
+
+
+def get_media_root() -> Path:
+    """Корень локального хранилища медиа."""
+    settings = get_settings()
+    if settings.media_root:
+        return Path(settings.media_root)
+    return Path(__file__).resolve().parents[3] / "data" / "media"
+
+
+@lru_cache(maxsize=1)
+def get_storage_adapter() -> LocalStorageAdapter:
+    """Локальное хранилище медиа с проверкой размера и MIME."""
+    settings = get_settings()
+    allowed = {item.strip() for item in settings.media_allowed_mime.split(",")}
+    return LocalStorageAdapter(
+        get_media_root(),
+        max_bytes=settings.media_max_file_bytes,
+        allowed_mime=allowed,
+    )
+
+
+def get_image_search_provider() -> ImageSearchProvider | None:
+    """Провайдер поиска изображений.
+
+    Конкретные API (Unsplash/Pexels/…) не подтверждены и ключей нет.
+    Поэтому возвращается None → сервис отвечает 503, без демо-картинок.
+    Реализация добавляется вместе с подтверждённым контрактом провайдера.
+    """
+    return None
+
+
+@lru_cache(maxsize=1)
+def get_image_generation_provider() -> ImageGenerationProvider | None:
+    """Провайдер генерации изображений (AnyModel, если заданы настройки)."""
+    settings = get_settings()
+    if not (
+        settings.anymodel_api_key
+        and settings.anymodel_base_url
+        and settings.anymodel_image_model
+    ):
+        return None
+    return AnymodelImageAdapter(
+        settings.anymodel_base_url,
+        settings.anymodel_api_key,
+        settings.anymodel_image_model,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_telegram_bot_adapter() -> HttpTelegramBot | None:
+    """Telegram Approval Bot. Без токена — None (эндпоинты вернут 503)."""
+    settings = get_settings()
+    if not settings.telegram_bot_enabled or not settings.telegram_bot_token:
+        return None
+    return HttpTelegramBot(settings.telegram_bot_token)
+
+
+@lru_cache(maxsize=1)
+def get_telegram_publisher() -> HttpTelegramPublisher | None:
+    """Публикатор в канал. Отдельный токен; без него — None (503)."""
+    settings = get_settings()
+    if (
+        not settings.publishing_enabled
+        or not settings.telegram_publish_token
+        or not settings.telegram_publish_channel
+    ):
+        return None
+    return HttpTelegramPublisher(settings.telegram_publish_token)
+
+
+async def close_adapters() -> None:
+    """Закрыть HTTP-клиенты адаптеров при остановке приложения."""
+    hermes = get_hermes_adapter()
+    await hermes.aclose()
+    get_hermes_adapter.cache_clear()
+
+    hermes_health = get_hermes_health_adapter()
+    await hermes_health.aclose()
+    get_hermes_health_adapter.cache_clear()
+
+    llm = get_llm_adapter()
+    if llm is not None:
+        await llm.aclose()
+    get_llm_adapter.cache_clear()
+
+    bot = get_telegram_bot_adapter()
+    if bot is not None:
+        await bot.aclose()
+    get_telegram_bot_adapter.cache_clear()
+
+    publisher = get_telegram_publisher()
+    if publisher is not None:
+        await publisher.aclose()
+    get_telegram_publisher.cache_clear()
+
+    image_gen = get_image_generation_provider()
+    if image_gen is not None:
+        await image_gen.aclose()
+    get_image_generation_provider.cache_clear()
+
+
+def get_orchestrator(
+    hermes: HttpHermesAdapter | None = Depends(get_hermes_adapter),
+    llm: OpenAICompatibleAdapter | None = Depends(get_llm_adapter),
+) -> Orchestrator:
+    """Собирает Orchestrator из текущих адаптеров и настроек."""
+    settings = get_settings()
+    return Orchestrator(
+        hermes=hermes if settings.hermes_enabled else None,
+        llm=llm,
+        prompts_dir=get_prompts_dir(),
+        hermes_timeout=settings.hermes_task_timeout,
+        llm_temperature=settings.llm_temperature,
+        llm_max_tokens=settings.llm_max_tokens,
+    )
+
+
+# =====================================================================
+# Аутентификация и RBAC (Этап 2)
+# =====================================================================
+
+_bearer = HTTPBearer(auto_error=False)
+
+_UNAUTHORIZED = HTTPException(
+    status_code=status.HTTP_401_UNAUTHORIZED,
+    detail="Требуется аутентификация",
+    headers={"WWW-Authenticate": "Bearer"},
+)
+
+
+async def _resolve_user(
+    credentials: HTTPAuthorizationCredentials | None,
+    session: AsyncSession,
+) -> User:
+    settings = get_settings()
+    if credentials is None:
+        raise _UNAUTHORIZED
+    if not settings.jwt_secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="JWT_SECRET не настроен",
+        )
+    try:
+        user_id = decode_access_token(
+            credentials.credentials,
+            secret=settings.jwt_secret,
+            algorithm=settings.jwt_algorithm,
+        )
+    except (TokenError, SecurityConfigError) as exc:
+        raise _UNAUTHORIZED from exc
+
+    user = await session.scalar(select(User).where(User.id == user_id))
+    if user is None or not user.is_active:
+        raise _UNAUTHORIZED
+    return user
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    """Всегда требует валидный токен (для /auth/me, /users, /audit)."""
+    return await _resolve_user(credentials, session)
+
+
+async def require_auth(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    session: AsyncSession = Depends(get_session),
+) -> User | None:
+    """Глобальный guard: включается только при AUTH_REQUIRED=true."""
+    if not get_settings().auth_required:
+        return None
+    return await _resolve_user(credentials, session)
+
+
+async def require_owner(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    """OWNER-only. Согласование публикаций доступно только владельцу (§6.10)."""
+    roles = await get_user_roles(session, user.id)
+    if "OWNER" not in roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Требуется роль OWNER",
+        )
+    return user
+
+
+async def require_editor(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    """OWNER или EDITOR."""
+    roles = set(await get_user_roles(session, user.id))
+    if not roles & {"OWNER", "EDITOR"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Требуется роль OWNER или EDITOR",
+        )
+    return user

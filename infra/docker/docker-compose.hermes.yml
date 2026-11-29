@@ -1,0 +1,105 @@
+# =====================================================================
+# Hermes Agent — ОТДЕЛЬНЫЙ Compose-файл, ОТДЕЛЬНАЯ сеть
+#
+# ADR-001: Hermes изолирован от MANU.
+#
+# Зачем отдельный файл:
+#   - Hermes НЕ подключён к сети manu_internal → нет доступа к БД
+#   - .env MANU НЕ монтируется
+#   - Docker socket НЕ монтируется
+#   - токен публикации ОТСУТСТВУЕТ у Hermes
+#
+# Использование (на VPS):
+#   cd infra/docker
+#   HERMES_UID=$(id -u) HERMES_GID=$(id -g) docker compose -f docker-compose.hermes.yml up -d
+#
+# Документация: docs/HERMES_INTEGRATION.md
+# =====================================================================
+
+name: manu-hermes
+
+services:
+  # -------------------------------------------------------------------
+  # Hermes Gateway + API server (профиль "manu")
+  # -------------------------------------------------------------------
+  hermes:
+    build:
+      context: .
+      dockerfile: Dockerfile.hermes
+    image: manu-hermes:1.0.0          # закреплённая версия, не latest
+    container_name: manu-hermes
+    restart: unless-stopped
+
+    # Отдельная сеть. НЕ manu_internal — Hermes не должен видеть БД MANU.
+    networks:
+      - hermes_isolated
+
+    environment:
+      HERMES_UID: ${HERMES_UID:-10000}
+      HERMES_GID: ${HERMES_GID:-10000}
+
+      # API server — слушаем ТОЛЬКО localhost контейнера.
+      # MANU обращается через host.docker.internal:8642.
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: "127.0.0.1"
+      API_SERVER_PORT: "8642"
+      API_SERVER_KEY: ${HERMES_API_KEY:?HERMES_API_KEY обязателен}
+      # НЕ задавать API_SERVER_CORS_ORIGINS без необходимости
+
+      # Профиль MANU (изоляция знаний — ADR-001)
+      HERMES_PROFILE: manu
+
+      # LLM-провайдер Hermes (СВОИ ключи, не ключи MANU)
+      ANTHROPIC_API_KEY: ${HERMES_ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${HERMES_OPENROUTER_API_KEY:-}
+
+      # Запрет свободного доступа (§14)
+      GATEWAY_ALLOW_ALL_USERS: "false"
+
+    volumes:
+      # Только СВОИ данные Hermes. .env MANU сюда не попадает.
+      - hermes_data:/opt/data
+
+      # ⚠️ НЕ монтировать:
+      #   - /var/run/docker.sock        (выход из контейнера)
+      #   - ../../.env                  (секреты MANU)
+      #   - ../../data                  (медиатека MANU)
+      #   - postgresql data             (БД MANU)
+
+    # Проброс порта НА ВНЕШНИЙ интерфейс НЕ делаем.
+    # API server доступен только из контейнера backend через host network alias.
+    # Для ручной проверки: docker exec manu-hermes ... или SSH-туннель.
+    expose:
+      - "8642"
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8642/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+    # Ограничения ресурсов
+    mem_limit: 2g
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+
+networks:
+  # Изолированная сеть Hermes.
+  # allowlist исходящих хостов настраивается через egress proxy
+  # (см. docs/HERMES_INTEGRATION.md §7.1 и docs/SECURITY.md).
+  hermes_isolated:
+    driver: bridge
+    internal: false   # нужен выход к LLM-провайдерам; фильтрация — через egress
+
+volumes:
+  hermes_data:
+    driver: local

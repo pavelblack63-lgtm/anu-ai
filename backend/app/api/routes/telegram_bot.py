@@ -1,0 +1,193 @@
+"""Telegram Approval Bot: статус, уведомления, вебхук (Этап 8)."""
+
+from __future__ import annotations
+
+import secrets
+import uuid
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.adapters.errors import AdapterError
+from app.adapters.telegram.base import TelegramBot
+from app.api.deps import get_telegram_bot_adapter, require_owner
+from app.api.http_errors import adapter_error_to_http
+from app.core.config import get_settings
+from app.db.session import get_session
+from app.domain.models import User
+from app.schemas.telegram_bot import (
+    TelegramMeOut,
+    TelegramNotificationOut,
+    TelegramStatusOut,
+    TelegramWebhookOkOut,
+    TelegramWebhookResultOut,
+)
+from app.services.approval_bot import (
+    ApprovalBotError,
+    ApprovalBotService,
+    BotNotConfigured,
+)
+from app.services.posts import PostNotFound, PostStateError
+
+router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
+
+
+def _bot_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, (BotNotConfigured,)):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    if isinstance(exc, PostNotFound):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, (PostStateError, ApprovalBotError)):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    if isinstance(exc, AdapterError):
+        return adapter_error_to_http(exc)
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.get("/status", response_model=TelegramStatusOut, summary="Статус бота")
+async def bot_status(
+    bot: TelegramBot | None = Depends(get_telegram_bot_adapter),
+) -> TelegramStatusOut:
+    settings = get_settings()
+    return TelegramStatusOut(
+        configured=bot is not None,
+        bot_username=settings.telegram_bot_username or None,
+        owner_configured=settings.telegram_owner_user_id is not None,
+        webhook_secret_configured=bool(settings.telegram_webhook_secret),
+        webhook_url_configured=bool(settings.telegram_webhook_url),
+    )
+
+
+@router.get("/me", response_model=TelegramMeOut, summary="Кто я (проверка токена)")
+async def bot_me(
+    _: User = Depends(require_owner),
+    bot: TelegramBot | None = Depends(get_telegram_bot_adapter),
+) -> TelegramMeOut:
+    if bot is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telegram Bot токен не настроен",
+        )
+    try:
+        data = await bot.get_me()
+    except AdapterError as exc:
+        raise adapter_error_to_http(exc) from exc
+    return TelegramMeOut(
+        id=int(data.get("id", 0)),
+        username=data.get("username"),
+        first_name=data.get("first_name"),
+    )
+
+
+@router.post(
+    "/notify/{post_id}",
+    response_model=TelegramNotificationOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Отправить публикацию на согласование в Telegram (OWNER)",
+)
+async def notify_post(
+    post_id: uuid.UUID,
+    _: User = Depends(require_owner),
+    bot: TelegramBot | None = Depends(get_telegram_bot_adapter),
+    session: AsyncSession = Depends(get_session),
+) -> TelegramNotificationOut:
+    settings = get_settings()
+    if bot is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telegram Bot токен не настроен",
+        )
+    if settings.telegram_owner_user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="TELEGRAM_OWNER_USER_ID не настроен",
+        )
+
+    service = ApprovalBotService(session, bot)
+    try:
+        notification = await service.notify_post(
+            post_id,
+            chat_id=settings.telegram_owner_user_id,
+            dashboard_url=settings.telegram_dashboard_url,
+        )
+    except Exception as exc:
+        raise _bot_error(exc) from exc
+
+    await session.commit()
+    await session.refresh(notification)
+    return TelegramNotificationOut.model_validate(notification)
+
+
+@router.post(
+    "/webhook",
+    response_model=TelegramWebhookResultOut,
+    summary="Вебхук Telegram (секретный заголовок)",
+)
+async def telegram_webhook(
+    update: dict,
+    x_telegram_bot_api_secret_token: str | None = Header(default=None),
+    bot: TelegramBot | None = Depends(get_telegram_bot_adapter),
+    session: AsyncSession = Depends(get_session),
+) -> TelegramWebhookResultOut:
+    settings = get_settings()
+    if not settings.telegram_webhook_secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="TELEGRAM_WEBHOOK_SECRET не настроен",
+        )
+    if not x_telegram_bot_api_secret_token or not secrets.compare_digest(
+        x_telegram_bot_api_secret_token, settings.telegram_webhook_secret
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Неверный секрет вебхука")
+    if bot is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telegram Bot токен не настроен",
+        )
+
+    service = ApprovalBotService(session, bot)
+    try:
+        result = await service.handle_update(
+            update, owner_telegram_id=settings.telegram_owner_user_id
+        )
+    except Exception as exc:
+        raise _bot_error(exc) from exc
+
+    await session.commit()
+    return TelegramWebhookResultOut(
+        handled=bool(result.get("handled")),
+        reason=result.get("reason"),
+        action=result.get("action"),
+        post_id=result.get("post_id"),
+        edit_error=result.get("edit_error"),
+    )
+
+
+@router.post(
+    "/set-webhook",
+    response_model=TelegramWebhookOkOut,
+    summary="Установить вебхук (OWNER)",
+)
+async def set_webhook(
+    _: User = Depends(require_owner),
+    bot: TelegramBot | None = Depends(get_telegram_bot_adapter),
+) -> TelegramWebhookOkOut:
+    settings = get_settings()
+    if bot is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telegram Bot токен не настроен",
+        )
+    if not settings.telegram_webhook_url:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="TELEGRAM_WEBHOOK_URL не настроен",
+        )
+    try:
+        await bot.set_webhook(
+            settings.telegram_webhook_url,
+            secret_token=settings.telegram_webhook_secret or None,
+        )
+    except AdapterError as exc:
+        raise adapter_error_to_http(exc) from exc
+    return TelegramWebhookOkOut()

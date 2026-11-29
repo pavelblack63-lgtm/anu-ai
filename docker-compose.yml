@@ -1,0 +1,202 @@
+# =====================================================================
+# MANU AI — основной Docker Compose стек
+#
+# Использование:
+#   cp .env.example .env   # заполнить секреты
+#   docker compose up -d
+#   docker compose exec backend alembic upgrade head
+#
+# ТРЕБОВАНИЯ (§16):
+#   - health checks          ✅
+#   - restart policies       ✅
+#   - persistent volumes     ✅
+#   - ЗАКРЕПЛЁННЫЕ версии    ✅ (не latest)
+#
+# ⚠️  Hermes разворачивается ОТДЕЛЬНЫМ compose-файлом в ОТДЕЛЬНОЙ сети
+#     (см. infra/docker/docker-compose.hermes.yml) — ADR-001.
+#     Здесь его НЕТ: Hermes не должен видеть БД, .env и токен публикации.
+# =====================================================================
+
+name: manu-ai
+
+services:
+  # -------------------------------------------------------------------
+  # PostgreSQL 16 + pgvector
+  # -------------------------------------------------------------------
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: manu-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-manu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD обязателен}
+      POSTGRES_DB: ${POSTGRES_DB:-manu}
+      TZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # только для локальной раздачи; в продакшене убрать
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-manu} -d ${POSTGRES_DB:-manu}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - manu_internal
+
+  # -------------------------------------------------------------------
+  # Redis 7
+  # -------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: manu-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redisdata:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - manu_internal
+
+  # -------------------------------------------------------------------
+  # Backend (FastAPI)
+  # -------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../infra/docker/Dockerfile.backend
+    container_name: manu-backend
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
+      REDIS_URL: redis://redis:6379/0
+      # Hermes — только localhost, НЕ через общую сеть
+      HERMES_BASE_URL: http://host.docker.internal:8642
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks:
+      - manu_internal
+    # ⚠️ НЕ монтировать: docker socket, .env Hermes, ~/.hermes
+
+  # -------------------------------------------------------------------
+  # Celery worker — фоновые задачи (ADR-003)
+  # -------------------------------------------------------------------
+  worker:
+    build:
+      context: ./backend
+      dockerfile: ../infra/docker/Dockerfile.backend
+    container_name: manu-worker
+    restart: unless-stopped
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
+      REDIS_URL: redis://redis:6379/0
+      HERMES_BASE_URL: http://host.docker.internal:8642
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - manu_internal
+
+  # -------------------------------------------------------------------
+  # Celery beat — планировщик (ADR-003)
+  # -------------------------------------------------------------------
+  beat:
+    build:
+      context: ./backend
+      dockerfile: ../infra/docker/Dockerfile.backend
+    container_name: manu-beat
+    restart: unless-stopped
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=info", "--scheduler", "redbeat.RedBeatScheduler"]
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - manu_internal
+
+  # -------------------------------------------------------------------
+  # Frontend (React + Vite)
+  # -------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../infra/docker/Dockerfile.frontend
+    container_name: manu-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:80"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:80/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - manu_internal
+
+  # -------------------------------------------------------------------
+  # MANU Telegram Approval Bot (§6.11)
+  # Уведомления и согласование. Проверяет Telegram user ID владельца.
+  # -------------------------------------------------------------------
+  telegram_bot:
+    build:
+      context: ./telegram_bot
+      dockerfile: ../infra/docker/Dockerfile.bot
+    container_name: manu-telegram-bot
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    networks:
+      - manu_internal
+
+volumes:
+  pgdata:
+    driver: local
+  redisdata:
+    driver: local
+
+networks:
+  # Внутренняя сеть MANU. Hermes сюда НЕ подключён (ADR-001).
+  manu_internal:
+    driver: bridge

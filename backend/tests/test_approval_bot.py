@@ -1,0 +1,455 @@
+"""Тесты Telegram Approval Bot: уведомления, callback, безопасность."""
+
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import select
+
+import app.api.routes.telegram_bot as telegram_routes
+from app.api.deps import get_telegram_bot_adapter
+from app.core.config import Settings, get_settings
+from app.core.security import create_access_token
+from app.domain.models import (
+    Approval,
+    AuditLog,
+    Channel,
+    Post,
+    User,
+)
+from app.main import app
+from app.services.approval_bot import (
+    ApprovalBotService,
+    BotNotConfigured,
+)
+from app.services.auth import create_owner, create_user
+from app.services.posts import PostService
+
+
+class FakeBot:
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+        self.edits: list[dict] = []
+        self.answers: list[dict] = []
+        self.me = {"id": 42, "username": "manu_bot", "first_name": "MANU"}
+
+    async def get_me(self):
+        return self.me
+
+    async def send_message(self, chat_id, text, *, reply_markup=None):
+        self.sent.append({"chat_id": chat_id, "text": text, "reply_markup": reply_markup})
+        return {"message_id": 500 + len(self.sent)}
+
+    async def edit_message_text(self, chat_id, message_id, text, *, reply_markup=None):
+        self.edits.append(
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": text,
+                "reply_markup": reply_markup,
+            }
+        )
+        return {"message_id": message_id}
+
+    async def answer_callback_query(self, callback_query_id, *, text=None, show_alert=False):
+        self.answers.append({"id": callback_query_id, "text": text})
+
+    async def set_webhook(self, url, *, secret_token=None):
+        return True
+
+    async def delete_webhook(self):
+        return True
+
+    async def aclose(self):
+        return None
+
+
+async def _channel(session) -> Channel:
+    channel = Channel(telegram_id=1224099327, title="MANU", channel_type="public_channel")
+    session.add(channel)
+    await session.flush()
+    return channel
+
+
+async def _owner(session, telegram_id: int = 555) -> User:
+    owner = await create_owner(session, email="owner@example.com", password="secret123")
+    owner.telegram_user_id = telegram_id
+    await session.flush()
+    return owner
+
+
+async def _post_in_review(session, channel_id) -> Post:
+    service = PostService(session)
+    post, _ = await service.create(
+        channel_id=channel_id, title="Капсула", content="Текст публикации"
+    )
+    await service.submit(post.id)
+    await session.flush()
+    return post
+
+
+def _token_from_bot(bot: FakeBot, index: int = 0) -> str:
+    keyboard = bot.sent[index]["reply_markup"]["inline_keyboard"]
+    data = keyboard[0][0]["callback_data"]
+    return data.split(":", 1)[1]
+
+
+def _callback(token: str, from_id: int, callback_id: str = "cb-1") -> dict:
+    return {
+        "update_id": 1,
+        "callback_query": {
+            "id": callback_id,
+            "from": {"id": from_id},
+            "data": f"approve:{token}",
+        },
+    }
+
+
+# =====================================================================
+# Сервис: уведомления
+# =====================================================================
+
+
+async def test_notify_requires_bot(db_session) -> None:
+    channel = await _channel(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    service = ApprovalBotService(db_session, None)
+    with pytest.raises(BotNotConfigured):
+        await service.notify_post(post.id, chat_id=555, dashboard_url="http://localhost:5173")
+
+
+async def test_notify_sends_keyboard_and_persists(db_session) -> None:
+    channel = await _channel(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+
+    assert notification.status == "pending"
+    assert notification.message_id == 501
+    assert len(notification.callback_token) >= 32
+    assert "Капсула" in bot.sent[0]["text"]
+    keyboard = bot.sent[0]["reply_markup"]["inline_keyboard"]
+    assert keyboard[0][0]["callback_data"].startswith("approve:")
+    assert keyboard[1][1]["url"] == "http://localhost:5173"
+
+
+async def test_notify_requires_in_review(db_session) -> None:
+    channel = await _channel(db_session)
+    service = PostService(db_session)
+    post, _ = await service.create(channel_id=channel.id, title="Т", content="Т")
+    bot = FakeBot()
+    with pytest.raises(Exception, match="IN_REVIEW"):
+        await ApprovalBotService(db_session, bot).notify_post(
+            post.id, chat_id=555, dashboard_url="http://localhost:5173"
+        )
+
+
+# =====================================================================
+# Сервис: callback
+# =====================================================================
+
+
+async def test_callback_approve_by_owner(db_session) -> None:
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=555),
+        owner_telegram_id=555,
+    )
+    await db_session.flush()
+
+    assert result["handled"] is True
+    assert result["action"] == "approve"
+    assert post.status == "APPROVED"
+    approval = await db_session.scalar(
+        select(Approval).where(Approval.post_id == post.id, Approval.status == "active")
+    )
+    assert approval is not None
+    assert notification.status == "approved"
+    assert notification.responded_by_user_id == owner.id
+    assert bot.answers and "одобрена" in bot.answers[-1]["text"]
+    assert bot.edits and "одобрена" in bot.edits[-1]["text"]
+
+    audit = await db_session.scalar(select(AuditLog).where(AuditLog.action == "telegram_approve"))
+    assert audit is not None
+    assert audit.entity_id == str(post.id)
+
+
+async def test_callback_from_stranger_rejected(db_session) -> None:
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=999),
+        owner_telegram_id=555,
+    )
+    await db_session.flush()
+
+    assert result["handled"] is False
+    assert result["reason"] == "not_owner"
+    assert post.status == "IN_REVIEW"
+    assert notification.status == "pending"
+
+
+async def test_callback_user_without_owner_role(db_session) -> None:
+    channel = await _channel(db_session)
+    user = await create_user(
+        db_session,
+        email="editor@example.com",
+        display_name="Editor",
+        password="secret123",
+        role_codes=["EDITOR"],
+    )
+    user.telegram_user_id = 777
+    await db_session.flush()
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=777, dashboard_url="http://localhost:5173"
+    )
+
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=777),
+        owner_telegram_id=777,
+    )
+    await db_session.flush()
+
+    assert result["handled"] is False
+    assert result["reason"] == "not_owner_role"
+    assert post.status == "IN_REVIEW"
+
+
+async def test_callback_revise(db_session) -> None:
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+
+    update = _callback(notification.callback_token, from_id=555)
+    update["callback_query"]["data"] = f"revise:{notification.callback_token}"
+    result = await service.handle_update(update, owner_telegram_id=555)
+    await db_session.flush()
+
+    assert result["handled"] is True
+    assert post.status == "REJECTED"
+    assert notification.status == "revised"
+
+
+async def test_callback_stale_version_not_approved(db_session) -> None:
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+
+    posts = PostService(db_session)
+    await posts.update_content(post.id, content="Изменённый текст")
+    await db_session.flush()
+
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=555),
+        owner_telegram_id=555,
+    )
+    await db_session.flush()
+
+    assert result["handled"] is False
+    assert result["reason"] == "stale_version"
+    assert notification.status == "expired"
+    assert post.status == "DRAFT"
+
+
+async def test_callback_already_processed(db_session) -> None:
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    await service.handle_update(
+        _callback(notification.callback_token, from_id=555),
+        owner_telegram_id=555,
+    )
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=555, callback_id="cb-2"),
+        owner_telegram_id=555,
+    )
+    assert result["reason"] == "already_processed"
+
+
+async def test_owner_id_required(db_session) -> None:
+    channel = await _channel(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    with pytest.raises(BotNotConfigured):
+        await service.handle_update(
+            _callback(notification.callback_token, from_id=555),
+            owner_telegram_id=None,
+        )
+
+
+# =====================================================================
+# API
+# =====================================================================
+
+
+@pytest.fixture
+def bot_overrides(monkeypatch):
+    bot = FakeBot()
+    real = get_settings()
+    forced = Settings(
+        environment="test",
+        database_url=real.database_url,
+        jwt_secret=real.jwt_secret,
+        telegram_bot_token="test-bot-token",
+        telegram_webhook_secret="webhook-secret",
+        telegram_owner_user_id=555,
+        telegram_dashboard_url="http://localhost:5173",
+        telegram_webhook_url="https://example.test/api/v1/telegram/webhook",
+    )
+    monkeypatch.setattr(telegram_routes, "get_settings", lambda: forced)
+    app.dependency_overrides[get_telegram_bot_adapter] = lambda: bot
+    previous = dict(app.dependency_overrides)
+    yield bot
+    app.dependency_overrides = {
+        key: value for key, value in previous.items() if key is not get_telegram_bot_adapter
+    }
+
+
+def _owner_token(user: User) -> str:
+    settings = get_settings()
+    token, _ = create_access_token(
+        user.id,
+        secret=settings.jwt_secret,
+        algorithm=settings.jwt_algorithm,
+    )
+    return token
+
+
+async def test_api_notify_and_webhook_approve(db_session, api_client, bot_overrides) -> None:
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    await db_session.commit()
+
+    token = _owner_token(owner)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    resp = await api_client.post(f"/api/v1/telegram/notify/{post.id}", headers=headers)
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["status"] == "pending"
+    assert "callback_token" not in body
+
+    callback_token = _token_from_bot(bot_overrides)
+
+    # Неверный секрет
+    resp = await api_client.post(
+        "/api/v1/telegram/webhook",
+        json=_callback(callback_token, from_id=555),
+        headers={"X-Telegram-Bot-Api-Secret-Token": "wrong"},
+    )
+    assert resp.status_code == 403
+
+    # Верный секрет → одобрение
+    resp = await api_client.post(
+        "/api/v1/telegram/webhook",
+        json=_callback(callback_token, from_id=555),
+        headers={"X-Telegram-Bot-Api-Secret-Token": "webhook-secret"},
+    )
+    assert resp.status_code == 200, resp.text
+    result = resp.json()
+    assert result["handled"] is True
+    assert result["action"] == "approve"
+
+    post_id = post.id
+    db_session.expire_all()
+    stored = await db_session.scalar(select(Post).where(Post.id == post_id))
+    assert stored is not None and stored.status == "APPROVED"
+
+
+async def test_api_status_and_me(db_session, api_client, bot_overrides) -> None:
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, (await _channel(db_session)).id)
+    await db_session.commit()
+
+    resp = await api_client.get("/api/v1/telegram/status")
+    assert resp.status_code == 200
+    status = resp.json()
+    assert status["configured"] is True
+    assert status["owner_configured"] is True
+    assert status["webhook_secret_configured"] is True
+
+    headers = {"Authorization": f"Bearer {_owner_token(owner)}"}
+    resp = await api_client.get("/api/v1/telegram/me", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["username"] == "manu_bot"
+
+    # notify для DRAFT → 409/400 (не IN_REVIEW)
+    posts = PostService(db_session)
+    draft, _ = await posts.create(channel_id=post.channel_id, title="Черновик", content="x")
+    await db_session.commit()
+    resp = await api_client.post(f"/api/v1/telegram/notify/{draft.id}", headers=headers)
+    assert resp.status_code in (400, 409)
+
+
+async def test_api_webhook_requires_secret_config(db_session, api_client, monkeypatch) -> None:
+    real = get_settings()
+    forced = Settings(
+        environment="test",
+        database_url=real.database_url,
+        jwt_secret=real.jwt_secret,
+        telegram_bot_token="token",
+        telegram_webhook_secret="",
+        telegram_owner_user_id=555,
+    )
+    monkeypatch.setattr(telegram_routes, "get_settings", lambda: forced)
+    app.dependency_overrides[get_telegram_bot_adapter] = lambda: FakeBot()
+    try:
+        resp = await api_client.post("/api/v1/telegram/webhook", json={})
+        assert resp.status_code == 503
+    finally:
+        app.dependency_overrides.pop(get_telegram_bot_adapter, None)
+
+
+async def test_api_notify_without_bot_returns_503(db_session, api_client) -> None:
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    await db_session.commit()
+
+    token = _owner_token(owner)
+    resp = await api_client.post(
+        f"/api/v1/telegram/notify/{post.id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 503

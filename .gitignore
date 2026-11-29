@@ -1,0 +1,51 @@
+# --- Секреты (НИКОГДА в Git) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# --- Node / Frontend ---
+node_modules/
+frontend/dist/
+.vite/
+*.local
+
+# --- Данные и медиа (исходные данные НЕ коммитятся) ---
+data/media/
+data/exports/
+data/backups/
+data/import/source/*.json
+!data/import/source/.gitkeep
+
+# --- Логи и рантайм ---
+*.log
+logs/
+tmp/
+*.pid
+
+# --- ОС / IDE ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# --- Docker ---
+docker-compose.override.yml

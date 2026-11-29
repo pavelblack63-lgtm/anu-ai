@@ -1,0 +1,276 @@
+"""Публикации, версии и согласование (§6.10, §17)."""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import require_auth, require_owner
+from app.db.session import get_session
+from app.domain.models import Post, User
+from app.schemas.posts import (
+    ApprovalOut,
+    PostCreate,
+    PostOut,
+    PostUpdate,
+    PostVersionOut,
+    PublishCheckOut,
+    RejectRequest,
+    ScheduleRequest,
+)
+from app.services.auth import write_audit
+from app.services.posts import (
+    ApprovalPermissionError,
+    PostNotFound,
+    PostService,
+    PostStateError,
+    PublishBlocked,
+    post_to_dict,
+)
+
+router = APIRouter(prefix="/posts", tags=["posts"])
+
+
+async def _build_out(session: AsyncSession, service: PostService, post: Post) -> PostOut:
+    version = await service.current_version(post.id)
+    approval = await service.active_approval(post.id)
+    return PostOut(
+        **post_to_dict(post),
+        current_version=(PostVersionOut.model_validate(version) if version else None),
+        approval=ApprovalOut.model_validate(approval) if approval else None,
+    )
+
+
+def _http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, PostNotFound):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, ApprovalPermissionError):
+        return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if isinstance(exc, (PostStateError, PublishBlocked)):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.post(
+    "",
+    response_model=PostOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Создать черновик публикации",
+)
+async def create_post(
+    payload: PostCreate,
+    actor: User | None = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> PostOut:
+    service = PostService(session)
+    try:
+        post, _ = await service.create(
+            channel_id=payload.channel_id,
+            title=payload.title,
+            content=payload.content,
+            telegram_entities=payload.telegram_entities,
+            editor_doc=payload.editor_doc,
+            media_ids=[str(item) for item in payload.media_ids] if payload.media_ids else None,
+            scheduled_at=payload.scheduled_at,
+            rubric_id=payload.rubric_id,
+            segment_id=payload.segment_id,
+            created_by_id=actor.id if actor else None,
+        )
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.get("", response_model=list[PostOut], summary="Список публикаций")
+async def list_posts(
+    channel_id: uuid.UUID | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_session),
+) -> list[PostOut]:
+    stmt = select(Post)
+    if channel_id is not None:
+        stmt = stmt.where(Post.channel_id == channel_id)
+    if status_filter:
+        stmt = stmt.where(Post.status == status_filter)
+    stmt = stmt.order_by(Post.created_at.desc()).limit(limit).offset(offset)
+    posts = list((await session.execute(stmt)).scalars().all())
+    service = PostService(session)
+    return [await _build_out(session, service, post) for post in posts]
+
+
+@router.get("/{post_id}", response_model=PostOut, summary="Публикация")
+async def get_post(post_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> PostOut:
+    service = PostService(session)
+    try:
+        post = await service.get(post_id)
+    except PostNotFound as exc:
+        raise _http_error(exc) from exc
+    return await _build_out(session, service, post)
+
+
+@router.put("/{post_id}", response_model=PostOut, summary="Новая версия публикации")
+async def update_post(
+    post_id: uuid.UUID,
+    payload: PostUpdate,
+    actor: User | None = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> PostOut:
+    service = PostService(session)
+    data = payload.model_dump(exclude_unset=True)
+    if "media_ids" in data and data["media_ids"] is not None:
+        data["media_ids"] = [str(item) for item in data["media_ids"]]
+    try:
+        post, _ = await service.update_content(
+            post_id, created_by_id=actor.id if actor else None, **data
+        )
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.post("/{post_id}/submit", response_model=PostOut, summary="На согласование")
+async def submit_post(post_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> PostOut:
+    service = PostService(session)
+    try:
+        post = await service.submit(post_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.post("/{post_id}/approve", response_model=PostOut, summary="Одобрить (OWNER)")
+async def approve_post(
+    post_id: uuid.UUID,
+    owner: User = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+) -> PostOut:
+    service = PostService(session)
+    try:
+        approval = await service.approve(post_id, owner)
+        post = await service.get(post_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await write_audit(
+        session,
+        action="post_approved",
+        user_id=owner.id,
+        entity="post",
+        entity_id=str(post_id),
+        detail={"approval_id": str(approval.id)},
+    )
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.post("/{post_id}/reject", response_model=PostOut, summary="Отклонить (OWNER)")
+async def reject_post(
+    post_id: uuid.UUID,
+    payload: RejectRequest | None = None,
+    owner: User = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+) -> PostOut:
+    service = PostService(session)
+    try:
+        post = await service.reject(post_id, owner, payload.reason if payload else None)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await write_audit(
+        session,
+        action="post_rejected",
+        user_id=owner.id,
+        entity="post",
+        entity_id=str(post_id),
+        detail={"reason": payload.reason if payload else None},
+    )
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.post("/{post_id}/schedule", response_model=PostOut, summary="Задать время")
+async def schedule_post(
+    post_id: uuid.UUID,
+    payload: ScheduleRequest,
+    session: AsyncSession = Depends(get_session),
+) -> PostOut:
+    service = PostService(session)
+    try:
+        post = await service.set_schedule(post_id, payload.scheduled_at)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.post(
+    "/{post_id}/mark-scheduled",
+    response_model=PostOut,
+    summary="APPROVED → SCHEDULED",
+)
+async def mark_scheduled(
+    post_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+) -> PostOut:
+    service = PostService(session)
+    try:
+        post = await service.mark_scheduled(post_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.post("/{post_id}/cancel", response_model=PostOut, summary="Отменить")
+async def cancel_post(post_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> PostOut:
+    service = PostService(session)
+    try:
+        post = await service.cancel(post_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.get(
+    "/{post_id}/versions",
+    response_model=list[PostVersionOut],
+    summary="Версии публикации",
+)
+async def list_versions(post_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> list:
+    service = PostService(session)
+    try:
+        await service.get(post_id)
+    except PostNotFound as exc:
+        raise _http_error(exc) from exc
+    return await service.list_versions(post_id)
+
+
+@router.get(
+    "/{post_id}/publish-check",
+    response_model=PublishCheckOut,
+    summary="Проверка перед публикацией",
+)
+async def publish_check(
+    post_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+) -> PublishCheckOut:
+    service = PostService(session)
+    try:
+        await service.get(post_id)
+    except PostNotFound as exc:
+        raise _http_error(exc) from exc
+    allowed, reason = await service.publish_check(post_id)
+    return PublishCheckOut(post_id=post_id, allowed=allowed, reason=reason)

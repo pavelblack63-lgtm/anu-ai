@@ -1,0 +1,120 @@
+"""Конфигурация MANU AI.
+
+Секреты берутся только из окружения / .env. Никогда не хранятся в Git.
+"""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Настройки приложения."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # --- Общее ---
+    app_name: str = "MANU AI"
+    environment: str = "development"
+    debug: bool = False
+    log_level: str = "INFO"
+
+    # --- База данных ---
+    database_url: str = "postgresql+asyncpg://postgres@/postgres?host=/tmp/manu-pgdata"
+
+    # --- Telegram ---
+    # ID канала @manustylist (из экспорта, docs/00-AUDIT.md §4.2)
+    telegram_channel_id: int = 1224099327
+    telegram_channel_username: str = "manustylist"
+    telegram_owner_user_id: int | None = None  # критично для Этапа 8
+
+    # --- Telegram Approval Bot (Этап 8) ---
+    # Отдельный бот для согласования; НЕ токен публикации канала.
+    telegram_bot_token: str = ""
+    telegram_bot_username: str = ""
+    telegram_bot_enabled: bool = True
+    telegram_webhook_secret: str = ""
+    telegram_webhook_url: str = ""
+    telegram_dashboard_url: str = "http://localhost:5173"
+
+    # --- Publishing Engine (Этап 9) ---
+    # ОТДЕЛЬНЫЙ токен с правами публикации в канал. Не равен токену бота.
+    telegram_publish_token: str = ""
+    # Канал публикации: @username или числовой id
+    telegram_publish_channel: str = ""
+    publishing_enabled: bool = True
+
+    # --- Hermes (ADR-002) ---
+    hermes_base_url: str = "http://127.0.0.1:8642"
+    hermes_api_key: str = ""
+    hermes_task_timeout: int = 300
+    # Пытаться использовать Hermes перед прямыми LLM-вызовами
+    hermes_enabled: bool = True
+
+    # --- LLM fallback (ADR-006) ---
+    # Пусто → провайдер не настроен; разрешённые задачи пойдут напрямую в LLM.
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model_text: str = ""
+    llm_model_embedding: str = ""
+    llm_timeout_seconds: int = 60
+    llm_max_tokens: int = 2000
+    llm_temperature: float = 0.7
+
+    # Каталог промптов ролей (по умолчанию — <корень проекта>/prompts)
+    prompts_dir: str = ""
+
+    # --- Медиа / Image Engine (Этап 6) ---
+    # Локальное хранилище медиатеки (по умолчанию <корень проекта>/data/media)
+    media_root: str = ""
+    # Каталог оригинального Telegram-экспорта для ингеста (photos/ и т.п.)
+    media_export_root: str = ""
+    media_max_file_bytes: int = 20 * 1024 * 1024
+    # Разрешённые MIME (через запятую)
+    media_allowed_mime: str = "image/jpeg,image/png,image/webp,image/gif"
+    # Провайдеры изображений: пусто → 503 (честный отказ, без заглушек)
+    image_search_provider: str = ""
+    image_search_api_key: str = ""
+    image_generation_provider: str = ""
+    image_generation_api_key: str = ""
+    image_generation_base_url: str = ""
+
+    # --- AnyModel (OpenAI-совместимый шлюз: текст, эмбеддинги, изображения) ---
+    anymodel_api_key: str = ""
+    anymodel_base_url: str = "https://anymodel.org/v1"
+    anymodel_text_model: str = ""
+    anymodel_embedding_model: str = ""
+    anymodel_image_model: str = ""
+
+    # --- Импорт ---
+    import_max_file_bytes: int = 50 * 1024 * 1024
+    # Путь к result.json по умолчанию; пусто → вычисляется относительно корня проекта
+    import_source_path: str = ""
+
+    # --- Лимиты ---
+    page_size_default: int = 50
+    page_size_max: int = 200
+
+    # --- Auth / RBAC (Этап 2) ---
+    # В production обязательно AUTH_REQUIRED=true и JWT_SECRET из окружения
+    auth_required: bool = False
+    jwt_secret: str = ""
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # Для CLI-скрипта создания владельца (не хранятся в Git)
+    owner_email: str = ""
+    owner_password: str = ""
+    owner_display_name: str = "MANU Owner"
+    owner_telegram_id: int | None = None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Синглтон настроек."""
+    return Settings()
