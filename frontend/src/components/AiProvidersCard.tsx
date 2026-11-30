@@ -14,6 +14,8 @@ import {
 import { Input, Label, Select } from "@/components/ui/input";
 import { apiRequest } from "@/lib/api";
 import type {
+  ImageGenerationStatus,
+  ImageSearchStatus,
   ModelConfigOut,
   ModelTestResult,
   ProviderTestOut,
@@ -45,11 +47,13 @@ const SOURCE_LABEL: Record<string, string> = {
   none: "нет",
 };
 
+type Notice = { ok: boolean; text: string } | null;
+
 function Flag({ ok, label }: { ok: boolean; label: string }) {
   return <Badge variant={ok ? "success" : "warning"}>{label}</Badge>;
 }
 
-function Notice({ notice }: { notice: { ok: boolean; text: string } | null }) {
+function NoticeLine({ notice }: { notice: Notice }) {
   if (!notice) return null;
   return (
     <p
@@ -66,7 +70,7 @@ function Notice({ notice }: { notice: { ok: boolean; text: string } | null }) {
 
 export function AiProvidersCard() {
   const queryClient = useQueryClient();
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice>(null);
 
   const providers = useQuery({
     queryKey: ["providers-status"],
@@ -100,6 +104,13 @@ export function AiProvidersCard() {
     queryClient.invalidateQueries({ queryKey: ["public-settings"] });
   };
 
+  const errorText = (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    return message.includes("Unauthorized") || message.includes("авторизац")
+      ? `${message}. Сохранение доступно только OWNER — войдите через /login.`
+      : message;
+  };
+
   const createModel = useMutation({
     mutationFn: () =>
       apiRequest<ModelConfigOut>("/models", {
@@ -107,21 +118,24 @@ export function AiProvidersCard() {
         body: {
           name: `${llm.provider}:${llm.model}`.slice(0, 128),
           provider: llm.provider,
-          model: llm.model,
+          model: llm.model.trim(),
           purpose: llm.purpose,
-          base_url: llm.base_url || undefined,
-          api_key: llm.api_key || undefined,
+          base_url: llm.base_url.trim() || undefined,
+          api_key: llm.api_key.trim() || undefined,
           priority: Number(llm.priority) || 1,
           input_cost_per_1k: llm.input_cost ? Number(llm.input_cost) : undefined,
           output_cost_per_1k: llm.output_cost ? Number(llm.output_cost) : undefined,
         },
       }),
-    onSuccess: () => {
-      setNotice({ ok: true, text: "Конфиг модели сохранён" });
+    onSuccess: (config) => {
+      setNotice({
+        ok: true,
+        text: `Конфиг сохранён: ${config.provider} / ${config.model} (${config.purpose})`,
+      });
       setLlm({ ...llm, model: "", base_url: "", api_key: "" });
       refresh();
     },
-    onError: (error: Error) => setNotice({ ok: false, text: error.message }),
+    onError: (error: Error) => setNotice({ ok: false, text: errorText(error) }),
   });
 
   const deleteModel = useMutation({
@@ -130,7 +144,7 @@ export function AiProvidersCard() {
       setNotice({ ok: true, text: "Конфиг удалён" });
       refresh();
     },
-    onError: (error: Error) => setNotice({ ok: false, text: error.message }),
+    onError: (error: Error) => setNotice({ ok: false, text: errorText(error) }),
   });
 
   const testModel = useMutation({
@@ -139,25 +153,30 @@ export function AiProvidersCard() {
     onSuccess: (result) =>
       setNotice({
         ok: result.ok,
-        text: result.detail
-          ? `${result.ok ? "Соединение есть" : "Ошибка"}: ${result.detail}`
-          : `ok=${result.ok}, HTTP ${result.status_code ?? "—"}`,
+        text: `${result.ok ? "Соединение есть" : "Ошибка соединения"}: ${result.detail}`,
       }),
-    onError: (error: Error) => setNotice({ ok: false, text: error.message }),
+    onError: (error: Error) => setNotice({ ok: false, text: errorText(error) }),
   });
 
   const saveSearch = useMutation({
     mutationFn: () =>
-      apiRequest("/settings/providers/image-search", {
+      apiRequest<ImageSearchStatus>("/settings/providers/image-search", {
         method: "PUT",
-        body: { provider: search.provider, api_key: search.api_key || undefined },
+        body: { provider: search.provider, api_key: search.api_key.trim() || undefined },
       }),
-    onSuccess: () => {
-      setNotice({ ok: true, text: "Настройки поиска изображений сохранены" });
+    onSuccess: (status) => {
+      setNotice({
+        ok: status.configured,
+        text: status.configured
+          ? `Провайдер сохранён: ${status.provider_label ?? status.provider}, ключ ${
+              status.api_key_hint ?? "задан"
+            }`
+          : "Провайдер сохранён, но API-ключ не задан — поиск вернёт 503. Вставьте ключ и сохраните ещё раз.",
+      });
       setSearch({ ...search, api_key: "" });
       refresh();
     },
-    onError: (error: Error) => setNotice({ ok: false, text: error.message }),
+    onError: (error: Error) => setNotice({ ok: false, text: errorText(error) }),
   });
 
   const testSearch = useMutation({
@@ -166,26 +185,57 @@ export function AiProvidersCard() {
         method: "POST",
       }),
     onSuccess: (result) => setNotice({ ok: result.ok, text: result.detail }),
-    onError: (error: Error) => setNotice({ ok: false, text: error.message }),
+    onError: (error: Error) => setNotice({ ok: false, text: errorText(error) }),
   });
 
   const saveGeneration = useMutation({
     mutationFn: () =>
-      apiRequest("/settings/providers/image-generation", {
+      apiRequest<ImageGenerationStatus>("/settings/providers/image-generation", {
         method: "PUT",
         body: {
-          base_url: generation.base_url,
-          model: generation.model,
-          api_key: generation.api_key || undefined,
+          base_url: generation.base_url.trim(),
+          model: generation.model.trim(),
+          api_key: generation.api_key.trim() || undefined,
         },
       }),
-    onSuccess: () => {
-      setNotice({ ok: true, text: "Настройки генерации изображений сохранены" });
+    onSuccess: (status) => {
+      setNotice({
+        ok: status.configured,
+        text: status.configured
+          ? `Генерация настроена: ${status.model}, ключ ${status.api_key_hint ?? "задан"}`
+          : "Сохранено, но не хватает ключа — генерация вернёт 503. Вставьте ключ и сохраните ещё раз.",
+      });
       setGeneration({ ...generation, api_key: "" });
       refresh();
     },
-    onError: (error: Error) => setNotice({ ok: false, text: error.message }),
+    onError: (error: Error) => setNotice({ ok: false, text: errorText(error) }),
   });
+
+  // Кнопки всегда активны: не хватает данных — объясняем по клику,
+  // а не показываем серую кнопку без причины.
+  const submitModel = () => {
+    if (!llm.model.trim()) {
+      setNotice({ ok: false, text: "Укажите модель провайдера, например gpt-4o-mini" });
+      return;
+    }
+    if (llm.provider === "custom" && !llm.base_url.trim()) {
+      setNotice({ ok: false, text: "Для своего endpoint обязателен base_url" });
+      return;
+    }
+    createModel.mutate();
+  };
+
+  const submitGeneration = () => {
+    if (!generation.base_url.trim().startsWith("http")) {
+      setNotice({ ok: false, text: "base_url должен начинаться с http:// или https://" });
+      return;
+    }
+    if (!generation.model.trim()) {
+      setNotice({ ok: false, text: "Укажите модель генерации изображений" });
+      return;
+    }
+    saveGeneration.mutate();
+  };
 
   const data = providers.data;
   const searchProviders = data?.available_image_search_providers ?? { pexels: "Pexels" };
@@ -202,7 +252,7 @@ export function AiProvidersCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5 text-sm">
-        <Notice notice={notice} />
+        <NoticeLine notice={notice} />
 
         {/* LLM */}
         <div className="space-y-3">
@@ -245,7 +295,8 @@ export function AiProvidersCard() {
                       disabled={testModel.isPending}
                       onClick={() => testModel.mutate(config.id)}
                     >
-                      <RefreshCw className="h-3 w-3" /> Проверить
+                      <RefreshCw className="h-3 w-3" />
+                      {testModel.isPending ? "Проверяю…" : "Проверить"}
                     </Button>
                     <Button
                       variant="ghost"
@@ -349,12 +400,9 @@ export function AiProvidersCard() {
               />
             </div>
           </div>
-          <Button
-            size="sm"
-            disabled={!llm.model.trim() || createModel.isPending}
-            onClick={() => createModel.mutate()}
-          >
-            <Plus className="h-4 w-4" /> Сохранить модель
+          <Button size="sm" disabled={createModel.isPending} onClick={submitModel}>
+            <Plus className="h-4 w-4" />
+            {createModel.isPending ? "Сохраняю…" : "Сохранить модель"}
           </Button>
         </div>
 
@@ -372,7 +420,7 @@ export function AiProvidersCard() {
               ? `${data.image_search.provider_label ?? data.image_search.provider} · ключ ${
                   data.image_search.api_key_hint ?? "задан"
                 } · ${SOURCE_LABEL[data.image_search.source] ?? data.image_search.source}`
-              : "Без ключа поиск возвращает 503."}
+              : "Без ключа поиск возвращает 503. Ключ Pexels бесплатный: pexels.com/api."}
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="space-y-1">
@@ -400,20 +448,17 @@ export function AiProvidersCard() {
             </div>
           </div>
           <div className="flex gap-2">
-            <Button
-              size="sm"
-              disabled={saveSearch.isPending}
-              onClick={() => saveSearch.mutate()}
-            >
-              Сохранить
+            <Button size="sm" disabled={saveSearch.isPending} onClick={() => saveSearch.mutate()}>
+              {saveSearch.isPending ? "Сохраняю…" : "Сохранить"}
             </Button>
             <Button
               variant="outline"
               size="sm"
-              disabled={testSearch.isPending || !data?.image_search.configured}
+              disabled={testSearch.isPending}
               onClick={() => testSearch.mutate()}
             >
-              <RefreshCw className="h-3 w-3" /> Проверить ключ
+              <RefreshCw className="h-3 w-3" />
+              {testSearch.isPending ? "Проверяю…" : "Проверить ключ"}
             </Button>
           </div>
         </div>
@@ -466,12 +511,9 @@ export function AiProvidersCard() {
               />
             </div>
           </div>
-          <Button
-            size="sm"
-            disabled={!generation.model.trim() || saveGeneration.isPending}
-            onClick={() => saveGeneration.mutate()}
-          >
-            <Wand2 className="h-4 w-4" /> Сохранить генерацию
+          <Button size="sm" disabled={saveGeneration.isPending} onClick={submitGeneration}>
+            <Wand2 className="h-4 w-4" />
+            {saveGeneration.isPending ? "Сохраняю…" : "Сохранить генерацию"}
           </Button>
         </div>
       </CardContent>
