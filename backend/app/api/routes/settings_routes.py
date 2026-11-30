@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.errors import AdapterError
 from app.adapters.media.pexels import PexelsImageSearchAdapter
+from app.adapters.telegram.http_bot import HttpTelegramBot
 from app.api.deps import require_auth, require_owner
 from app.core.config import get_settings
 from app.db.session import get_session
@@ -26,9 +27,14 @@ from app.schemas.settings_providers import (
     LlmStatusOut,
     ProvidersStatusOut,
     ProviderTestOut,
+    PublishingSettingsOut,
+    PublishingUpdateIn,
+    TelegramSettingsOut,
+    TelegramUpdateIn,
 )
 from app.services.app_settings import (
     IMAGE_SEARCH_PROVIDERS,
+    KEY_TG_BOT_USERNAME,
     AppSettingsError,
     AppSettingsService,
 )
@@ -230,4 +236,148 @@ async def test_image_search(
         status_code=200,
         latency_ms=latency,
         results=len(results),
+    )
+
+
+def _telegram_out(resolved) -> TelegramSettingsOut:
+    return TelegramSettingsOut(
+        configured=resolved.configured,
+        bot_token_hint=resolved.bot_token_hint,
+        bot_username=resolved.bot_username,
+        owner_user_id=resolved.owner_user_id,
+        owner_configured=resolved.owner_configured,
+        dashboard_url=resolved.dashboard_url,
+        source=resolved.source,
+    )
+
+
+@router.put(
+    "/telegram",
+    response_model=TelegramSettingsOut,
+    summary="Сохранить настройки бота согласования (OWNER)",
+)
+async def save_telegram_settings(
+    payload: TelegramUpdateIn,
+    _: User = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+) -> TelegramSettingsOut:
+    service = AppSettingsService(session)
+    try:
+        await service.save_telegram(
+            bot_token=payload.bot_token,
+            owner_user_id=payload.owner_user_id,
+            dashboard_url=payload.dashboard_url,
+            bot_username=payload.bot_username,
+        )
+    except AppSettingsError as exc:
+        raise _settings_error(exc) from exc
+    await session.commit()
+    return _telegram_out(await service.telegram())
+
+
+@router.post(
+    "/telegram/test",
+    response_model=ProviderTestOut,
+    summary="Проверить токен бота живым запросом getMe (OWNER)",
+)
+async def test_telegram(
+    _: User = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+) -> ProviderTestOut:
+    service = AppSettingsService(session)
+    resolved = await service.telegram()
+    if not resolved.bot_token:
+        return ProviderTestOut(
+            ok=False, detail="Токен бота не задан — вставьте токен из @BotFather и сохраните"
+        )
+
+    adapter = HttpTelegramBot(resolved.bot_token)
+    started = time.perf_counter()
+    try:
+        data = await adapter.get_me()
+    except AdapterError as exc:
+        return ProviderTestOut(
+            ok=False, detail=str(exc), latency_ms=int((time.perf_counter() - started) * 1000)
+        )
+    finally:
+        await adapter.aclose()
+
+    latency = int((time.perf_counter() - started) * 1000)
+    username = data.get("username")
+    # Подхватываем @username, чтобы карточка показывала бота по имени
+    if username and not resolved.bot_username:
+        await service.set_value(KEY_TG_BOT_USERNAME, username)
+        await session.commit()
+
+    return ProviderTestOut(
+        ok=True,
+        detail=f"Бот @{username} (id {data.get('id')}) ответил за {latency} мс",
+        status_code=200,
+        latency_ms=latency,
+    )
+
+
+@router.put(
+    "/publishing",
+    response_model=PublishingSettingsOut,
+    summary="Сохранить токен и канал публикации (OWNER)",
+)
+async def save_publishing_settings(
+    payload: PublishingUpdateIn,
+    _: User = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+) -> PublishingSettingsOut:
+    service = AppSettingsService(session)
+    try:
+        await service.save_publishing(token=payload.token, channel=payload.channel)
+    except AppSettingsError as exc:
+        raise _settings_error(exc) from exc
+    await session.commit()
+
+    resolved = await service.publishing()
+    return PublishingSettingsOut(
+        configured=resolved.configured,
+        token_hint=resolved.token_hint,
+        channel=resolved.channel,
+        source=resolved.source,
+    )
+
+
+@router.post(
+    "/publishing/test",
+    response_model=ProviderTestOut,
+    summary="Проверить токен и доступ к каналу (OWNER)",
+)
+async def test_publishing(
+    _: User = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+) -> ProviderTestOut:
+    resolved = await AppSettingsService(session).publishing()
+    if not resolved.token:
+        return ProviderTestOut(ok=False, detail="Токен публикации не задан")
+    if not resolved.channel:
+        return ProviderTestOut(ok=False, detail="Канал публикации не задан")
+
+    adapter = HttpTelegramBot(resolved.token)
+    started = time.perf_counter()
+    try:
+        me = await adapter.get_me()
+        chat = await adapter.get_chat(resolved.channel)
+    except AdapterError as exc:
+        return ProviderTestOut(
+            ok=False, detail=str(exc), latency_ms=int((time.perf_counter() - started) * 1000)
+        )
+    finally:
+        await adapter.aclose()
+
+    latency = int((time.perf_counter() - started) * 1000)
+    title = chat.get("title") or chat.get("username") or resolved.channel
+    return ProviderTestOut(
+        ok=True,
+        detail=(
+            f"Бот @{me.get('username')} видит «{title}» "
+            f"({chat.get('type', 'канал')}) — {latency} мс"
+        ),
+        status_code=200,
+        latency_ms=latency,
     )

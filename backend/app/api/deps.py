@@ -149,26 +149,42 @@ async def get_image_generation_provider(
     )
 
 
-@lru_cache(maxsize=1)
-def get_telegram_bot_adapter() -> HttpTelegramBot | None:
-    """Telegram Approval Bot. Без токена — None (эндпоинты вернут 503)."""
-    settings = get_settings()
-    if not settings.telegram_bot_enabled or not settings.telegram_bot_token:
-        return None
-    return HttpTelegramBot(settings.telegram_bot_token)
+# Адаптеры кешируются по токену: смена токена в UI даёт новый клиент,
+# а старые закрываются в close_adapters (иначе утечка соединений).
+_TELEGRAM_BOTS: dict[str, HttpTelegramBot] = {}
+_TELEGRAM_PUBLISHERS: dict[str, HttpTelegramPublisher] = {}
 
 
-@lru_cache(maxsize=1)
-def get_telegram_publisher() -> HttpTelegramPublisher | None:
-    """Публикатор в канал. Отдельный токен; без него — None (503)."""
-    settings = get_settings()
-    if (
-        not settings.publishing_enabled
-        or not settings.telegram_publish_token
-        or not settings.telegram_publish_channel
-    ):
+async def get_telegram_bot_adapter(
+    session: AsyncSession = Depends(get_session),
+) -> HttpTelegramBot | None:
+    """Telegram Approval Bot. Токен из настроек UI → `.env`; без него 503."""
+    from app.services.app_settings import AppSettingsService
+
+    resolved = await AppSettingsService(session).telegram()
+    if not get_settings().telegram_bot_enabled or not resolved.bot_token:
         return None
-    return HttpTelegramPublisher(settings.telegram_publish_token)
+    adapter = _TELEGRAM_BOTS.get(resolved.bot_token)
+    if adapter is None:
+        adapter = HttpTelegramBot(resolved.bot_token)
+        _TELEGRAM_BOTS[resolved.bot_token] = adapter
+    return adapter
+
+
+async def get_telegram_publisher(
+    session: AsyncSession = Depends(get_session),
+) -> HttpTelegramPublisher | None:
+    """Публикатор в канал: токен и канал из настроек UI → `.env`; иначе 503."""
+    from app.services.app_settings import AppSettingsService
+
+    resolved = await AppSettingsService(session).publishing()
+    if not get_settings().publishing_enabled or not resolved.token or not resolved.channel:
+        return None
+    adapter = _TELEGRAM_PUBLISHERS.get(resolved.token)
+    if adapter is None:
+        adapter = HttpTelegramPublisher(resolved.token)
+        _TELEGRAM_PUBLISHERS[resolved.token] = adapter
+    return adapter
 
 
 async def close_adapters() -> None:
@@ -186,15 +202,13 @@ async def close_adapters() -> None:
         await llm.aclose()
     get_llm_adapter.cache_clear()
 
-    bot = get_telegram_bot_adapter()
-    if bot is not None:
+    for bot in list(_TELEGRAM_BOTS.values()):
         await bot.aclose()
-    get_telegram_bot_adapter.cache_clear()
+    _TELEGRAM_BOTS.clear()
 
-    publisher = get_telegram_publisher()
-    if publisher is not None:
+    for publisher in list(_TELEGRAM_PUBLISHERS.values()):
         await publisher.aclose()
-    get_telegram_publisher.cache_clear()
+    _TELEGRAM_PUBLISHERS.clear()
 
     image_gen = get_image_generation_provider()
     if image_gen is not None:

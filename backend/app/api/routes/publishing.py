@@ -18,6 +18,7 @@ from app.schemas.publishing import (
     PublishJobOut,
     ResolvePublishRequest,
 )
+from app.services.app_settings import AppSettingsService
 from app.services.auth import write_audit
 from app.services.posts import PublishBlocked
 from app.services.publishing import (
@@ -60,14 +61,18 @@ def _map_error(exc: Exception) -> HTTPException:
 
 
 @router.get("/status", response_model=PublishingStatusOut, summary="Статус публикации")
-async def publishing_status() -> PublishingStatusOut:
+async def publishing_status(
+    session: AsyncSession = Depends(get_session),
+) -> PublishingStatusOut:
     settings = get_settings()
-    token = bool(settings.telegram_publish_token)
-    channel = bool(settings.telegram_publish_channel)
+    resolved = await AppSettingsService(session).publishing()
     return PublishingStatusOut(
-        configured=bool(settings.publishing_enabled and token and channel),
-        token_configured=token,
-        channel_configured=channel,
+        configured=bool(settings.publishing_enabled and resolved.configured),
+        token_configured=bool(resolved.token),
+        channel_configured=bool(resolved.channel),
+        token_hint=resolved.token_hint,
+        channel=resolved.channel,
+        source=resolved.source,
     )
 
 

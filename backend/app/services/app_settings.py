@@ -26,7 +26,14 @@ KEY_GEN_BASE_URL = "image_gen.base_url"
 KEY_GEN_MODEL = "image_gen.model"
 KEY_GEN_API_KEY = "image_gen.api_key"
 
-SECRET_KEYS = frozenset({KEY_SEARCH_API_KEY, KEY_GEN_API_KEY})
+KEY_TG_BOT_TOKEN = "telegram.bot_token"
+KEY_TG_OWNER_ID = "telegram.owner_user_id"
+KEY_TG_DASHBOARD_URL = "telegram.dashboard_url"
+KEY_TG_BOT_USERNAME = "telegram.bot_username"
+KEY_PUB_TOKEN = "publishing.token"
+KEY_PUB_CHANNEL = "publishing.channel"
+
+SECRET_KEYS = frozenset({KEY_SEARCH_API_KEY, KEY_GEN_API_KEY, KEY_TG_BOT_TOKEN, KEY_PUB_TOKEN})
 ALLOWED_KEYS = frozenset(
     {
         KEY_SEARCH_PROVIDER,
@@ -35,8 +42,46 @@ ALLOWED_KEYS = frozenset(
         KEY_GEN_BASE_URL,
         KEY_GEN_MODEL,
         KEY_GEN_API_KEY,
+        KEY_TG_BOT_TOKEN,
+        KEY_TG_OWNER_ID,
+        KEY_TG_DASHBOARD_URL,
+        KEY_TG_BOT_USERNAME,
+        KEY_PUB_TOKEN,
+        KEY_PUB_CHANNEL,
     }
 )
+
+
+def _hint(value: str | None) -> str | None:
+    """Хвост секрета для отображения: …1234."""
+    if not value:
+        return None
+    return f"…{value[-4:]}" if len(value) >= 8 else "…"
+
+
+def _validate_bot_token(token: str) -> str:
+    token = token.strip()
+    if ":" not in token or not token.split(":", 1)[0].isdigit():
+        raise AppSettingsError("Токен бота: ожидается формат 123456789:AA…")
+    if len(token) < 20:
+        raise AppSettingsError("Токен бота слишком короткий — скопируйте его из @BotFather")
+    return token
+
+
+def _normalize_channel(value: str) -> str:
+    """@username, числовой id (-100…) или ссылка t.me."""
+    value = value.strip()
+    for prefix in ("https://t.me/", "http://t.me/", "t.me/"):
+        if value.startswith(prefix):
+            value = "@" + value[len(prefix) :]
+            break
+    if value.startswith("@"):
+        if len(value) < 5:
+            raise AppSettingsError("Канал: @username короче 4 символов")
+        return value
+    if value.lstrip("-").isdigit():
+        return value
+    raise AppSettingsError("Канал: укажите @username или числовой id (например -1001234567890)")
 
 
 class AppSettingsError(ValueError):
@@ -53,6 +98,36 @@ class ImageSearchSettings:
     @property
     def configured(self) -> bool:
         return bool(self.provider and self.api_key)
+
+
+@dataclass
+class TelegramSettings:
+    bot_token: str | None = None
+    bot_token_hint: str | None = None
+    bot_username: str | None = None
+    owner_user_id: int | None = None
+    dashboard_url: str | None = None
+    source: str = "none"
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.bot_token)
+
+    @property
+    def owner_configured(self) -> bool:
+        return self.owner_user_id is not None
+
+
+@dataclass
+class PublishingSettings:
+    token: str | None = None
+    token_hint: str | None = None
+    channel: str | None = None
+    source: str = "none"
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.token and self.channel)
 
 
 @dataclass
@@ -204,6 +279,101 @@ class AppSettingsService:
         await self.set_value(KEY_GEN_MODEL, model)
         if api_key is not None:
             await self.set_value(KEY_GEN_API_KEY, api_key.strip())
+
+    async def telegram(self) -> TelegramSettings:
+        """Бот согласования: БД → .env, поле за полем."""
+        settings = get_settings()
+        token = await self.get_value(KEY_TG_BOT_TOKEN)
+        owner_raw = await self.get_value(KEY_TG_OWNER_ID)
+        dashboard = await self.get_value(KEY_TG_DASHBOARD_URL)
+        bot_username = await self.get_value(KEY_TG_BOT_USERNAME)
+        source = "database" if (token or owner_raw or dashboard or bot_username) else "none"
+
+        if not token and settings.telegram_bot_token:
+            token = settings.telegram_bot_token
+            source = "env" if source == "none" else source
+        if owner_raw is None and settings.telegram_owner_user_id is not None:
+            owner_raw = str(settings.telegram_owner_user_id)
+            source = "env" if source == "none" else source
+        if not dashboard and settings.telegram_dashboard_url:
+            dashboard = settings.telegram_dashboard_url
+        if not bot_username and settings.telegram_bot_username:
+            bot_username = settings.telegram_bot_username
+
+        owner_id: int | None = None
+        if owner_raw not in (None, ""):
+            try:
+                owner_id = int(owner_raw)
+            except ValueError:
+                owner_id = None
+
+        return TelegramSettings(
+            bot_token=token or None,
+            bot_token_hint=_hint(token),
+            bot_username=bot_username or None,
+            owner_user_id=owner_id,
+            dashboard_url=dashboard or None,
+            source=source,
+        )
+
+    async def publishing(self) -> PublishingSettings:
+        """Публикация в канал: БД → .env, поле за полем."""
+        settings = get_settings()
+        token = await self.get_value(KEY_PUB_TOKEN)
+        channel = await self.get_value(KEY_PUB_CHANNEL)
+        source = "database" if (token or channel) else "none"
+
+        if not token and settings.telegram_publish_token:
+            token = settings.telegram_publish_token
+            source = "env" if source == "none" else source
+        if not channel and settings.telegram_publish_channel:
+            channel = settings.telegram_publish_channel
+            source = "env" if source == "none" else source
+
+        return PublishingSettings(
+            token=token or None,
+            token_hint=_hint(token),
+            channel=channel or None,
+            source=source,
+        )
+
+    async def save_telegram(
+        self,
+        *,
+        bot_token: str | None = None,
+        owner_user_id: int | None = None,
+        dashboard_url: str | None = None,
+        bot_username: str | None = None,
+    ) -> None:
+        """None — не менять поле; пустая строка — удалить настройку."""
+        if bot_token is not None:
+            value = bot_token.strip()
+            await self.set_value(KEY_TG_BOT_TOKEN, _validate_bot_token(value) if value else None)
+        if owner_user_id is not None:
+            await self.set_value(
+                KEY_TG_OWNER_ID, str(owner_user_id) if owner_user_id > 0 else None
+            )
+        if dashboard_url is not None:
+            value = dashboard_url.strip()
+            if value and not value.startswith(("http://", "https://")):
+                raise AppSettingsError("Dashboard URL должен начинаться с http:// или https://")
+            await self.set_value(KEY_TG_DASHBOARD_URL, value or None)
+        if bot_username is not None:
+            value = bot_username.strip().lstrip("@")
+            await self.set_value(KEY_TG_BOT_USERNAME, value or None)
+
+    async def save_publishing(
+        self, *, token: str | None = None, channel: str | None = None
+    ) -> None:
+        """None — не менять поле; пустая строка — удалить настройку."""
+        if token is not None:
+            value = token.strip()
+            await self.set_value(KEY_PUB_TOKEN, _validate_bot_token(value) if value else None)
+        if channel is not None:
+            value = channel.strip()
+            await self.set_value(
+                KEY_PUB_CHANNEL, _normalize_channel(value) if value else None
+            )
 
     async def clear(self, keys: list[str]) -> None:
         for key in keys:

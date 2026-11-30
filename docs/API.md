@@ -1,7 +1,7 @@
 # API — MANU AI
 
 Источник: автоматическая генерация из `GET /openapi.json` запущенного backend.
-Всего путей: **90**, операций: **112**, групп: **21**.
+Всего путей: **94**, операций: **116**, групп: **21**.
 
 Базовый префикс: `/api/v1`. Авторизация: `Authorization: Bearer <JWT>` (когда `AUTH_REQUIRED=true`).
 
@@ -25,7 +25,7 @@
 | `/posts` | 12 |
 | `/publishing` | 5 |
 | `/research` | 14 |
-| `/settings` | 5 |
+| `/settings` | 9 |
 | `/telegram` | 5 |
 | `/users` | 3 |
 
@@ -227,6 +227,10 @@
 | PUT | `/api/v1/settings/providers/image-search` | Сохранить провайдера поиска изображений (OWNER) |
 | POST | `/api/v1/settings/providers/image-search/test` | Проверить ключ поиска изображений живым запросом (OWNER) |
 | GET | `/api/v1/settings/public` | Безопасные флаги конфигурации |
+| PUT | `/api/v1/settings/publishing` | Сохранить токен и канал публикации (OWNER) |
+| POST | `/api/v1/settings/publishing/test` | Проверить токен и доступ к каналу (OWNER) |
+| PUT | `/api/v1/settings/telegram` | Сохранить настройки бота согласования (OWNER) |
+| POST | `/api/v1/settings/telegram/test` | Проверить токен бота живым запросом getMe (OWNER) |
 
 ## /api/v1/telegram
 

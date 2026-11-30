@@ -307,6 +307,9 @@ def publisher_override(monkeypatch, tmp_path):
         telegram_publish_channel="@test",
     )
     monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced)
+    from app.services import app_settings as app_settings_service
+
+    monkeypatch.setattr(app_settings_service, "get_settings", lambda: forced)
     app.dependency_overrides[get_telegram_publisher] = lambda: publisher
     app.dependency_overrides[get_storage_adapter] = lambda: storage
     yield publisher

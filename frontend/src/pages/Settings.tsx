@@ -3,13 +3,12 @@ import {
   Activity,
   Moon,
   RefreshCw,
-  Send,
   Server,
   Sun,
-  Upload,
 } from "lucide-react";
 
 import { AiProvidersCard } from "@/components/AiProvidersCard";
+import { PublishingCard, TelegramBotCard } from "@/components/TelegramSettings";
 import { ErrorState, LoadingState, PageHeader } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,8 +26,6 @@ import type {
   Channel,
   HermesHealth,
   PublicSettings,
-  PublishingStatus,
-  TelegramStatus,
 } from "@/types";
 
 function Flag({ ok, label }: { ok: boolean; label: string }) {
@@ -54,18 +51,6 @@ export function SettingsPage() {
     queryKey: ["channels"],
     queryFn: () => apiRequest<Channel[]>("/channels"),
     staleTime: 30_000,
-  });
-
-  const telegram = useQuery({
-    queryKey: ["telegram-status"],
-    queryFn: () => apiRequest<TelegramStatus>("/telegram/status"),
-    staleTime: 60_000,
-  });
-
-  const publishing = useQuery({
-    queryKey: ["publishing-status"],
-    queryFn: () => apiRequest<PublishingStatus>("/publishing/status"),
-    staleTime: 60_000,
   });
 
   if (settings.isLoading) return <LoadingState />;
@@ -173,101 +158,9 @@ export function SettingsPage() {
 
         <AiProvidersCard />
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Send className="h-4 w-4" /> Telegram-бот согласования
-            </CardTitle>
-            <CardDescription>
-              Отдельный бот; токен публикации канала здесь не используется.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Токен бота</span>
-              <Flag
-                ok={telegram.data?.configured ?? false}
-                label={telegram.data?.configured ? "настроен" : "не настроен"}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">ID владельца</span>
-              <Flag
-                ok={telegram.data?.owner_configured ?? false}
-                label={telegram.data?.owner_configured ? "задан" : "не задан"}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Секрет вебхука</span>
-              <Flag
-                ok={telegram.data?.webhook_secret_configured ?? false}
-                label={
-                  telegram.data?.webhook_secret_configured ? "задан" : "не задан"
-                }
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">URL вебхука</span>
-              <Flag
-                ok={telegram.data?.webhook_url_configured ?? false}
-                label={
-                  telegram.data?.webhook_url_configured ? "задан" : "не задан"
-                }
-              />
-            </div>
-            {telegram.data?.bot_username ? (
-              <p className="text-xs text-muted-foreground">
-                Бот: @{telegram.data.bot_username}
-              </p>
-            ) : null}
-            <p className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
-              Без токена кнопки согласования возвращают 503. Callback принимается
-              только от OWNER; кнопки одноразовые.
-            </p>
-          </CardContent>
-        </Card>
+        <TelegramBotCard />
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Upload className="h-4 w-4" /> Публикация в Telegram
-            </CardTitle>
-            <CardDescription>
-              Отдельный токен с правами канала; approval-бот его не использует.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Токен публикации</span>
-              <Flag
-                ok={publishing.data?.token_configured ?? false}
-                label={
-                  publishing.data?.token_configured ? "задан" : "не задан"
-                }
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Канал публикации</span>
-              <Flag
-                ok={publishing.data?.channel_configured ?? false}
-                label={
-                  publishing.data?.channel_configured ? "задан" : "не задан"
-                }
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Готово к публикации</span>
-              <Flag
-                ok={publishing.data?.configured ?? false}
-                label={publishing.data?.configured ? "да" : "нет"}
-              />
-            </div>
-            <p className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
-              Без токена публикация возвращает 503. Повторная отправка той же
-              версии идемпотентна; неизвестный результат требует ручной сверки.
-            </p>
-          </CardContent>
-        </Card>
+        <PublishingCard />
 
         <Card>
           <CardHeader>

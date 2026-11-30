@@ -23,6 +23,7 @@ from app.adapters.errors import AdapterError
 from app.adapters.telegram.http_bot import HttpTelegramBot
 from app.core.config import get_settings
 from app.db.session import dispose_engine, get_session_factory
+from app.services.app_settings import AppSettingsService
 from app.services.approval_bot import ApprovalBotService
 
 logger = logging.getLogger("manu.telegram_bot")
@@ -39,7 +40,9 @@ def _configure_logging(level: str) -> None:
     )
 
 
-async def _handle_message(bot: HttpTelegramBot, update: dict, owner_id: int, dashboard_url: str) -> None:
+async def _handle_message(
+    bot: HttpTelegramBot, update: dict, owner_id: int, dashboard_url: str
+) -> None:
     """Минимальный ответ на /start и /help — без бизнес-логики согласования."""
     message = update.get("message")
     if not isinstance(message, dict):
@@ -73,20 +76,26 @@ async def run() -> None:
     settings = get_settings()
     _configure_logging(settings.log_level)
 
-    if not settings.telegram_bot_token:
-        raise SystemExit("TELEGRAM_BOT_TOKEN не настроен — бот согласования не может запуститься")
-    if settings.telegram_owner_user_id is None:
+    # Настройки берём из БД (страница /settings), затем из .env — как backend
+    async with get_session_factory()() as session:
+        resolved = await AppSettingsService(session).telegram()
+
+    if not resolved.bot_token:
+        raise SystemExit(
+            "Токен бота не настроен — задайте его в Настройках → Telegram-бот или в .env"
+        )
+    if resolved.owner_user_id is None:
         # §6.11: без ID владельца любое согласование небезопасно
         raise SystemExit(
-            "TELEGRAM_OWNER_USER_ID не настроен — согласование запрещено (§6.11). "
-            "Привяжите владельца: python -m app.scripts.create_owner"
+            "ID владельца не настроен — согласование запрещено (§6.11). "
+            "Укажите Telegram ID в Настройках → Telegram-бот"
         )
 
-    owner_id = settings.telegram_owner_user_id
-    dashboard_url = settings.telegram_dashboard_url
+    owner_id = resolved.owner_user_id
+    dashboard_url = resolved.dashboard_url or settings.telegram_dashboard_url
 
     # Таймаут клиента должен быть больше long-poll таймаута
-    bot = HttpTelegramBot(settings.telegram_bot_token, timeout=POLL_TIMEOUT_SECONDS + 10)
+    bot = HttpTelegramBot(resolved.bot_token, timeout=POLL_TIMEOUT_SECONDS + 10)
     try:
         me = await bot.get_me()
         logger.info("Бот @%s запущен (polling)", me.get("username") or me.get("id"))

@@ -14,7 +14,7 @@
 | `app_settings` | 0 | 4 |
 | `approvals` | 0 | 11 |
 | `audience_segments` | 0 | 7 |
-| `audit_logs` | 10 | 8 |
+| `audit_logs` | 14 | 8 |
 | `brand_voice_examples` | 0 | 5 |
 | `brand_voice_profiles` | 0 | 16 |
 | `channels` | 0 | 7 |

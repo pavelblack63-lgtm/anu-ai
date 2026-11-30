@@ -56,3 +56,34 @@ class ProviderTestOut(BaseModel):
     status_code: int | None = None
     latency_ms: int | None = None
     results: int = 0
+
+
+class TelegramUpdateIn(BaseModel):
+    """None — поле не менять; пустая строка — удалить настройку."""
+
+    bot_token: str | None = Field(default=None, max_length=256)
+    owner_user_id: int | None = Field(default=None, ge=0)
+    dashboard_url: str | None = Field(default=None, max_length=256)
+    bot_username: str | None = Field(default=None, max_length=64)
+
+
+class TelegramSettingsOut(BaseModel):
+    configured: bool
+    bot_token_hint: str | None
+    bot_username: str | None
+    owner_user_id: int | None
+    owner_configured: bool
+    dashboard_url: str | None
+    source: str
+
+
+class PublishingUpdateIn(BaseModel):
+    token: str | None = Field(default=None, max_length=256)
+    channel: str | None = Field(default=None, max_length=128)
+
+
+class PublishingSettingsOut(BaseModel):
+    configured: bool
+    token_hint: str | None
+    channel: str | None
+    source: str

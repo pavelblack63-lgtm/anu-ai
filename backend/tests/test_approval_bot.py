@@ -337,6 +337,10 @@ def bot_overrides(monkeypatch):
         telegram_webhook_url="https://example.test/api/v1/telegram/webhook",
     )
     monkeypatch.setattr(telegram_routes, "get_settings", lambda: forced)
+    # Настройки теперь разрешаются через app_settings (БД → .env)
+    from app.services import app_settings as app_settings_service
+
+    monkeypatch.setattr(app_settings_service, "get_settings", lambda: forced)
     app.dependency_overrides[get_telegram_bot_adapter] = lambda: bot
     previous = dict(app.dependency_overrides)
     yield bot

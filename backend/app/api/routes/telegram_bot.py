@@ -22,6 +22,7 @@ from app.schemas.telegram_bot import (
     TelegramWebhookOkOut,
     TelegramWebhookResultOut,
 )
+from app.services.app_settings import AppSettingsService
 from app.services.approval_bot import (
     ApprovalBotError,
     ApprovalBotService,
@@ -46,15 +47,21 @@ def _bot_error(exc: Exception) -> HTTPException:
 
 @router.get("/status", response_model=TelegramStatusOut, summary="Статус бота")
 async def bot_status(
+    session: AsyncSession = Depends(get_session),
     bot: TelegramBot | None = Depends(get_telegram_bot_adapter),
 ) -> TelegramStatusOut:
     settings = get_settings()
+    resolved = await AppSettingsService(session).telegram()
     return TelegramStatusOut(
         configured=bot is not None,
-        bot_username=settings.telegram_bot_username or None,
-        owner_configured=settings.telegram_owner_user_id is not None,
+        bot_username=resolved.bot_username,
+        owner_configured=resolved.owner_configured,
         webhook_secret_configured=bool(settings.telegram_webhook_secret),
         webhook_url_configured=bool(settings.telegram_webhook_url),
+        bot_token_hint=resolved.bot_token_hint,
+        owner_user_id=resolved.owner_user_id,
+        dashboard_url=resolved.dashboard_url,
+        source=resolved.source,
     )
 
 
@@ -91,24 +98,24 @@ async def notify_post(
     bot: TelegramBot | None = Depends(get_telegram_bot_adapter),
     session: AsyncSession = Depends(get_session),
 ) -> TelegramNotificationOut:
-    settings = get_settings()
     if bot is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Telegram Bot токен не настроен",
         )
-    if settings.telegram_owner_user_id is None:
+    resolved = await AppSettingsService(session).telegram()
+    if resolved.owner_user_id is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="TELEGRAM_OWNER_USER_ID не настроен",
+            detail="ID владельца не настроен: укажите его в Настройках → Telegram-бот",
         )
 
     service = ApprovalBotService(session, bot)
     try:
         notification = await service.notify_post(
             post_id,
-            chat_id=settings.telegram_owner_user_id,
-            dashboard_url=settings.telegram_dashboard_url,
+            chat_id=resolved.owner_user_id,
+            dashboard_url=resolved.dashboard_url or "",
         )
     except Exception as exc:
         raise _bot_error(exc) from exc

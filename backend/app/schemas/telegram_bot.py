@@ -14,6 +14,10 @@ class TelegramStatusOut(BaseModel):
     owner_configured: bool
     webhook_secret_configured: bool
     webhook_url_configured: bool
+    bot_token_hint: str | None = None
+    owner_user_id: int | None = None
+    dashboard_url: str | None = None
+    source: str = "none"
 
 
 class TelegramNotificationOut(BaseModel):

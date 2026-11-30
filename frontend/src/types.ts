@@ -208,12 +208,19 @@ export interface TelegramStatus {
   owner_configured: boolean;
   webhook_secret_configured: boolean;
   webhook_url_configured: boolean;
+  bot_token_hint?: string | null;
+  owner_user_id?: number | null;
+  dashboard_url?: string | null;
+  source?: string;
 }
 
 export interface PublishingStatus {
   configured: boolean;
   token_configured: boolean;
   channel_configured: boolean;
+  token_hint?: string | null;
+  channel?: string | null;
+  source?: string;
 }
 
 export interface PublishJob {

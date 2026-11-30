@@ -31,6 +31,9 @@ class PublishingStatusOut(BaseModel):
     configured: bool
     token_configured: bool
     channel_configured: bool
+    token_hint: str | None = None
+    channel: str | None = None
+    source: str = "none"
 
 
 class ResolvePublishRequest(BaseModel):

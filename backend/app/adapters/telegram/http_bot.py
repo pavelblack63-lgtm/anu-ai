@@ -67,6 +67,11 @@ class HttpTelegramBot:
         result = await self._call("getMe")
         return result if isinstance(result, dict) else {}
 
+    async def get_chat(self, chat_id: str | int) -> dict[str, Any]:
+        """Информация о чате/канале (проверка доступа бота)."""
+        data = await self._call("getChat", {"chat_id": chat_id})
+        return data if isinstance(data, dict) else {}
+
     async def get_updates(
         self,
         *,
