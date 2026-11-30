@@ -2,8 +2,8 @@
 
 **Дата:** 2026-11-29
 **Метод:** построчная сверка разделов §1–§23 с фактическим состоянием репозитория
-`/opt/anu-ai`, живой БД (`pg_tables`, 22 таблицы), живого API (`/openapi.json`,
-70 путей) и прогона тестов (`pytest`: 168 passed, 26 skipped).
+`/opt/anu-ai`, живой БД (`pg_tables`, 24 таблицы), живого API (`/openapi.json`,
+79 путей) и прогона тестов (`pytest`: 194 passed, 26 skipped).
 
 **Статусы:** ✅ реализовано · ⚠️ частично / расхождение · ❌ отсутствует
 
@@ -27,7 +27,7 @@
 | 6.1 | Dashboard | ✅ | `/api/v1/dashboard`, страница `Dashboard.tsx` |
 | 6.2 | Контент-стратегия | ⚠️ | рубрики и аудитории есть; нет `/content-plan`, нет пропорций/сезонных планов |
 | 6.3 | Генератор идей | ✅ | `/api/v1/analysis/ideas`, `idea_generator.py` |
-| 6.4 | Research Engine | ❌ | таблиц `research_sources`/`research_claims` нет, роутов нет, кода нет |
+| 6.4 | Research Engine | ✅ | `/api/v1/research`: источники (URL, автор, даты, тип, доверие, тезисы, темы), утверждения FACT/INTERPRETATION/FORECAST/OPINION, привязка к публикации, ручная сверка OWNER. Правила: FACT требует доверия ≥ 3, числовые рыночные утверждения — источника statistics/report/study с доверием ≥ 4, ссылки-заглушки запрещены. 26 тестов |
 | 6.5 | Генератор публикаций (11 режимов) | ⚠️ | `/agents/run` + `agents/roles.py`; 11 режимов как явные параметры не выделены |
 | 6.6 | Fact Checking | ⚠️ | роль `fact_checker` + промпт-заглушка 682 B; отдельного модуля проверки с блокировкой нет |
 | 6.7 | Image Engine | ⚠️ | `/media`, `adapters/media/anymodel.py`, лицензии/права в `media_assets`; поиск и генерация без ключей → 503 (честный отказ) |
@@ -43,8 +43,8 @@
 | 9.3 | AI Assistant (чат с Orchestrator) | ⚠️ | `Assistant.tsx` + `/agents/run`; прогресс/роли/источники в UI не проверены |
 | 10 | Управление моделями | ❌ | нет `/api/v1/models`, нет `model_configs`; выбор моделей только через `.env` |
 | 11 | Стек | ✅ | FastAPI/SQLAlchemy/Alembic/PostgreSQL/pgvector/Redis; Celery **добавлен** (отсутствовал) |
-| 12 | 23 сущности БД | ⚠️ | 22 таблицы; нет `agent_tasks`, `app_settings`, `content_metrics`, `model_configs`, `research_claims`, `research_sources`; сверх спеки — `brand_voice_profiles`, `brand_voice_examples`, `message_themes`, `telegram_approval_messages` |
-| 13 | 24 группы API | ⚠️ | 19 групп есть. Нет: `/approvals`, `/audiences`, `/content-plan`, `/ideas`, `/models`, `/research`, `/rubrics` — часть логики живёт под `/analysis` |
+| 12 | 23 сущности БД | ⚠️ | 24 таблицы; нет `agent_tasks`, `app_settings`, `content_metrics`, `model_configs`; `research_sources`/`research_claims` добавлены; сверх спеки — `brand_voice_profiles`, `brand_voice_examples`, `message_themes`, `telegram_approval_messages` |
+| 13 | 24 группы API | ⚠️ | 20 групп есть. Нет: `/approvals`, `/audiences`, `/content-plan`, `/ideas`, `/models`, `/rubrics` — часть логики живёт под `/analysis`; `/research` реализован (9 путей) |
 | 14 | Безопасность | ⚠️ | RBAC, argon2, JWT, audit, валидация MIME/размера есть; **rate limiting отсутствует**; контейнеры переведены на non-root |
 | 15 | Структура репозитория | ⚠️ | добавлены `telegram_bot/`, `backend/app/workers/`, `infra/docker/Dockerfile.*`, `docs/DATABASE.md`, `docs/API.md`; нет `skills/`, `infra/caddy/`, `data/media|exports|backups` |
 | 16 | Docker Compose | ⚠️ → ✅ | сборка была невозможна (нет Dockerfile), healthcheck backend смотрел на `/health` (404), context бота отсутствовал — **исправлено** |
@@ -73,6 +73,12 @@
    без `curl` (в `nginx:alpine` его нет), контекст сборки бота.
 8. `docs/DATABASE.md`, `docs/API.md` — сгенерированы из живой БД и OpenAPI (были заявлены
    в §15, но отсутствовали).
+9. **Research Engine (§6.4)** — модели `research_sources`/`research_claims`, миграция
+   `b7c31f0d9a42`, сервис `app/services/research.py`, 9 роутов `/api/v1/research`,
+   26 тестов. Правила §6.4 зашиты в сервис: без источника утверждение не создаётся,
+   FACT требует доверия ≥ 3, числовые утверждения о спросе/продажах/марже — источника
+   statistics/report/study с доверием ≥ 4, ссылки-заглушки (example.com) отклоняются,
+   ручная сверка — только OWNER, правка текста сбрасывает сверку.
 
 > Отдельно: пароль в `docker-compose.yml` **не** был испорчен — `***` в моём предыдущем
 > отчёте оказался маскировкой вывода инструмента. Файл содержал корректный
@@ -96,9 +102,9 @@
 
 1. **Этап 4 (доступен сейчас):** импорт архива → просмотр истории → отчёт (§22-шаг 7),
    сразу после получения `result.json`.
-2. **§6.4 + §13/§10:** Research Engine (`research_sources`, `research_claims`, `/research`)
-   и управление моделями (`model_configs`, `/models`) — две наиболее крупные дыры в бэкенде.
-3. **§9:** 6 недостающих страниц UI + приведение навигации к 15 пунктам.
+2. **§10:** управление моделями (`model_configs`, `/models`) — осталась крупнейшая дыра бэкенда.
+3. **§9:** 6 недостающих страниц UI + приведение навигации к 15 пунктам
+   (Research Engine готов, страница Research нужна только как витрина API).
 4. **§7:** переписать 11 промптов ролей с заглушек на полноценные инструкции.
 5. **§6.2:** контент-план и пропорции (`/content-plan`).
 6. **§14:** rate limiting.

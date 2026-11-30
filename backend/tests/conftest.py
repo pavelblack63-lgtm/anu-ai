@@ -117,6 +117,8 @@ async def _engine_cleanup() -> AsyncIterator[None]:
             Post,
             PostVersion,
             PublishJob,
+            ResearchClaim,
+            ResearchSource,
             Role,
             Rubric,
             TelegramApprovalMessage,
@@ -126,6 +128,8 @@ async def _engine_cleanup() -> AsyncIterator[None]:
 
         async with db_session.get_session_factory()() as s:
             for model in (
+                ResearchClaim,
+                ResearchSource,
                 PublishJob,
                 TelegramApprovalMessage,
                 Approval,

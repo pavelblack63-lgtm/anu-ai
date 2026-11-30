@@ -1,7 +1,7 @@
 # API — MANU AI
 
 Источник: автоматическая генерация из `GET /openapi.json` запущенного backend.
-Всего путей: **70**, операций: **84**.
+Всего путей: **79**, операций: **98**, групп: **20**.
 
 Базовый префикс: `/api/v1`. Авторизация: `Authorization: Bearer <JWT>` (когда `AUTH_REQUIRED=true`).
 
@@ -23,6 +23,7 @@
 | `/messages` | 3 |
 | `/posts` | 12 |
 | `/publishing` | 5 |
+| `/research` | 14 |
 | `/settings` | 1 |
 | `/telegram` | 5 |
 | `/users` | 3 |
@@ -181,6 +182,25 @@
 | POST | `/api/v1/publishing/jobs/{job_id}/resolve` | Ручная сверка результата (OWNER) |
 | POST | `/api/v1/publishing/posts/{post_id}` | Опубликовать (OWNER) |
 | GET | `/api/v1/publishing/status` | Статус публикации |
+
+## /api/v1/research
+
+| Метод | Путь | Описание |
+| --- | --- | --- |
+| GET | `/api/v1/research/claims` | Список утверждений |
+| DELETE | `/api/v1/research/claims/{claim_id}` | Удалить утверждение |
+| GET | `/api/v1/research/claims/{claim_id}` | Утверждение |
+| PATCH | `/api/v1/research/claims/{claim_id}` | Обновить утверждение |
+| POST | `/api/v1/research/claims/{claim_id}/attach` | Прикрепить утверждение к публикации |
+| POST | `/api/v1/research/claims/{claim_id}/detach` | Снять привязку к публикации |
+| POST | `/api/v1/research/claims/{claim_id}/verify` | Подтвердить утверждение (OWNER) |
+| GET | `/api/v1/research/posts/{post_id}` | Исследование, прикреплённое к публикации |
+| GET | `/api/v1/research/sources` | Список источников |
+| POST | `/api/v1/research/sources` | Добавить источник исследования |
+| DELETE | `/api/v1/research/sources/{source_id}` | Удалить источник вместе с утверждениями |
+| GET | `/api/v1/research/sources/{source_id}` | Источник |
+| PATCH | `/api/v1/research/sources/{source_id}` | Обновить источник |
+| POST | `/api/v1/research/sources/{source_id}/claims` | Добавить утверждение из источника |
 
 ## /api/v1/settings
 

@@ -828,3 +828,85 @@ class PublishJob(Base, TimestampMixin):
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+# =====================================================================
+# Research Engine (Этап 5, §6.4)
+# =====================================================================
+
+
+class ResearchSource(Base, TimestampMixin):
+    """Источник исследования: статья, отчёт, статистика, исследование.
+
+    §6.4: храним URL, автора/организацию, дату публикации и дату обращения,
+    краткое содержание, тезисы, тип источника, степень доверия и темы.
+    """
+
+    __tablename__ = "research_sources"
+    __table_args__ = (
+        Index("ix_research_sources_type_trust", "source_type", "trust_level"),
+        UniqueConstraint("url", name="uq_research_sources_url"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    author: Mapped[str | None] = mapped_column(String(255))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Дата обращения (§6.4). Ставится сервисом в момент сохранения.
+    accessed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    # Основные тезисы источника
+    key_points: Mapped[list | None] = mapped_column(JSONB)
+    # study | report | statistics | article | news | interview | book | other
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False, default="article")
+    # Степень доверия 1..5
+    trust_level: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    # Связанные темы
+    topics: Mapped[list | None] = mapped_column(JSONB)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+    claims: Mapped[list[ResearchClaim]] = relationship(
+        back_populates="source", cascade="all, delete-orphan"
+    )
+
+
+class ResearchClaim(Base, TimestampMixin):
+    """Утверждение, извлечённое из источника.
+
+    Тип обязателен: FACT / INTERPRETATION / FORECAST / OPINION (§6.4).
+    Может быть прикреплено к публикации (§6.4: «прикрепить результаты
+    исследования к конкретной публикации»).
+    """
+
+    __tablename__ = "research_claims"
+    __table_args__ = (
+        Index("ix_research_claims_post", "post_id"),
+        Index("ix_research_claims_type", "claim_type"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("research_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    post_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("posts.id", ondelete="SET NULL")
+    )
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    # FACT | INTERPRETATION | FORECAST | OPINION
+    claim_type: Mapped[str] = mapped_column(String(16), nullable=False, default="FACT")
+    # Ручная сверка владельцем
+    verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    verified_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    source: Mapped[ResearchSource] = relationship(back_populates="claims")
