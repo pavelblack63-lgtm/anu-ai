@@ -5,13 +5,12 @@ from __future__ import annotations
 import httpx
 
 from app.adapters.errors import (
-    AdapterError,
     AdapterResponseError,
     AdapterTimeout,
     AdapterUnavailable,
 )
-from app.adapters.media.base import GeneratedImage, ImageGenerationProvider
-from app.core.config import Settings, get_settings
+from app.adapters.media.base import GeneratedImage
+from app.core.config import get_settings
 
 
 class AnymodelImageAdapter:
@@ -114,7 +113,12 @@ class AnymodelImageAdapter:
 def get_anymodel_image_adapter() -> AnymodelImageAdapter | None:
     """Фабрика для DI: создаёт адаптер, если заданы настройки."""
     settings = get_settings()
-    if not (settings.anymodel_api_key and settings.anymodel_base_url and settings.anymodel_image_model):
+    configured = (
+        settings.anymodel_api_key
+        and settings.anymodel_base_url
+        and settings.anymodel_image_model
+    )
+    if not configured:
         return None
     return AnymodelImageAdapter(
         settings.anymodel_base_url,

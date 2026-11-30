@@ -33,9 +33,11 @@ Hermes **не имеет доступа** к токену публикации, 
 | [`docs/HERMES_INTEGRATION.md`](docs/HERMES_INTEGRATION.md) | Установка Hermes, конфигурация профиля, HermesAdapter |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Аудит VPS, последовательность развёртывания, backup, чек-листы |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | Модель безопасности |
-| [`docs/DATABASE.md`](docs/DATABASE.md) | Структура PostgreSQL |
-| [`docs/API.md`](docs/API.md) | REST API |
 | [`docs/adr/`](docs/adr/) | ADR-001…006 — принятые архитектурные решения |
+| [`docs/DATABASE.md`](docs/DATABASE.md) | Структура PostgreSQL (22 таблицы, из живой БД) |
+| [`docs/API.md`](docs/API.md) | REST API (из OpenAPI) |
+| [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) | Руководство пользователя и эксплуатация |
+| [`docs/GAP-ANALYSIS.md`](docs/GAP-ANALYSIS.md) | Сверка MASTER PROMPT v1.0 с реализацией |
 | [`AGENTS.md`](AGENTS.md) | Контекст проекта для AI-ассистентов |
 
 ---
@@ -71,8 +73,8 @@ Hermes **не имеет доступа** к токену публикации, 
 
 ## Начало работы
 
-> ⚠️ **Развёртывание требует VPS Ubuntu 24.04.** Текущее окружение — контейнер без Docker-демона.
-> См. [`docs/00-AUDIT.md`](docs/00-AUDIT.md) §3 (блокер B1) и [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+> ✅ Стек разворачивается через Docker Compose на Ubuntu 24.04 (проверено: 6 сервисов healthy).
+> Актуальный статус разделов MASTER PROMPT — [`docs/GAP-ANALYSIS.md`](docs/GAP-ANALYSIS.md).
 
 ### 1. Локальная разработка (без VPS)
 
@@ -98,9 +100,10 @@ npm run dev
 См. [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §4 — поэтапная последовательность.
 
 ```bash
-cp .env.example .env       # заполнить секреты
-docker compose up -d
+cp .env.example .env                      # заполнить секреты
+docker compose up -d                      # backend, worker, beat, frontend, postgres, redis
 docker compose exec backend alembic upgrade head
+docker compose --profile bot up -d        # бот согласования (нужен TELEGRAM_OWNER_USER_ID)
 ```
 
 ### 3. Импорт Telegram-архива

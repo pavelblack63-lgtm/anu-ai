@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "manu-ai-backend"
 version = "0.1.0"
 description = "MANU AI — backend: интеллектуальная платформа управления Telegram-каналом @manustylist"
-readme = "../README.md"
+readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
@@ -19,6 +19,10 @@ dependencies = [
     "asyncpg>=0.29",
     "httpx>=0.27",
     "python-dateutil>=2.9",
+    # Импортируются кодом приложения (не были объявлены — MASTER PROMPT §11/§19.19)
+    "PyJWT>=2.9",
+    "argon2-cffi>=23.1",
+    "pgvector>=0.2.5",
 ]
 
 [project.optional-dependencies]
@@ -26,6 +30,12 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
+]
+# Фоновые задачи: worker и beat (ADR-003, §11)
+worker = [
+    "celery[redis]>=5.4",
+    "redis>=5.0",
+    "celery-redbeat>=2.2",  # модуль redbeat.RedBeatScheduler
 ]
 # Локальная разработка без root/Docker: встраиваемый PostgreSQL 18 + pgvector
 local-db = [

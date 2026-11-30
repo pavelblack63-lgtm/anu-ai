@@ -67,6 +67,23 @@ class HttpTelegramBot:
         result = await self._call("getMe")
         return result if isinstance(result, dict) else {}
 
+    async def get_updates(
+        self,
+        *,
+        offset: int | None = None,
+        poll_timeout: int = 25,
+        allowed_updates: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Long polling (getUpdates) — используется ботом согласования (§6.11)."""
+        payload: dict[str, Any] = {
+            "timeout": poll_timeout,
+            "allowed_updates": allowed_updates or ["callback_query", "message"],
+        }
+        if offset is not None:
+            payload["offset"] = offset
+        result = await self._call("getUpdates", payload)
+        return result if isinstance(result, list) else []
+
     async def send_message(
         self,
         chat_id: int,

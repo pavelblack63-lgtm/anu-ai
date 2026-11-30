@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     # --- База данных ---
     database_url: str = "postgresql+asyncpg://postgres@/postgres?host=/tmp/manu-pgdata"
 
+    # --- Очереди и фоновые задачи (ADR-003, §11) ---
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    # Пусто → используется redis_url
+    celery_broker_url: str = ""
+    celery_result_backend: str = ""
+    # Период свипа запланированных публикаций, сек (§6.12)
+    publish_sweep_interval: int = 60
+
     # --- Telegram ---
     # ID канала @manustylist (из экспорта, docs/00-AUDIT.md §4.2)
     telegram_channel_id: int = 1224099327

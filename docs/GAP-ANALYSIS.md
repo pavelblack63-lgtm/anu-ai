@@ -1,0 +1,106 @@
+# GAP-ANALYSIS — MASTER PROMPT v1.0 vs реализация
+
+**Дата:** 2026-11-29
+**Метод:** построчная сверка разделов §1–§23 с фактическим состоянием репозитория
+`/opt/anu-ai`, живой БД (`pg_tables`, 22 таблицы), живого API (`/openapi.json`,
+70 путей) и прогона тестов (`pytest`: 168 passed, 26 skipped).
+
+**Статусы:** ✅ реализовано · ⚠️ частично / расхождение · ❌ отсутствует
+
+---
+
+## Сводка
+
+| § | Требование | Статус | Комментарий |
+| --- | --- | --- | --- |
+| 1 | Роль команды разработчиков | ✅ | — |
+| 2 | Исходные условия, аудит среды | ✅ | 2 vCPU, 3.8 GB RAM, 29 GB free |
+| 3.1 | Hermes Agent развёрнут отдельной системой | ❌ | Hermes не установлен как отдельный сервис; `HERMES_BASE_URL=http://host.docker.internal:8642` не отвечает (`ss -ltn` — 0 слушателей) |
+| 3.2 | MANU — самостоятельное приложение | ✅ | своя БД, свои модели, `.env` |
+| 3.3 | `HermesAdapter` + fallback на LLM | ⚠️ | адаптер есть (`adapters/hermes/http_adapter.py`, протокол в `base.py`), fallback на OpenAI-совместимый LLM есть; но реальный Hermes-эндпоинт не поднят — интеграция не подтверждена живым вызовом |
+| 4 | 18 функций платформы | ⚠️ | 12 из 18 покрыты кодом, 6 зависят от отсутствующих модулей (см. §6.4, §8, §9) |
+| 5 | Анализ канала по `result.json` | ❌ | парсер и сервис импорта готовы (`services/telegram_import.py`, 12 тестов), но самого файла `data/import/source/result.json` в репозитории нет — только `.gitkeep` |
+| 5.2 | 3 сегмента (B2C_STYLE / B2B_FASHION / GENERAL_FASHION) | ⚠️ | таблица `audience_segments` есть, сидирования трёх сегментов нет |
+| 5.3 | Управляемые рубрики | ✅ | CRUD `/api/v1/analysis/rubrics` (префикс отличается от §13) |
+| 5.4 | Brand Voice Profile | ✅ | `brand_voice_profiles`, `brand_voice_examples`, `/api/v1/analysis/brand-voice` |
+| 5.5 | Извлечение знаний из архива | ⚠️ | `knowledge_documents`/`knowledge_chunks` + `/knowledge`; без архива не проверено |
+| 6.1 | Dashboard | ✅ | `/api/v1/dashboard`, страница `Dashboard.tsx` |
+| 6.2 | Контент-стратегия | ⚠️ | рубрики и аудитории есть; нет `/content-plan`, нет пропорций/сезонных планов |
+| 6.3 | Генератор идей | ✅ | `/api/v1/analysis/ideas`, `idea_generator.py` |
+| 6.4 | Research Engine | ❌ | таблиц `research_sources`/`research_claims` нет, роутов нет, кода нет |
+| 6.5 | Генератор публикаций (11 режимов) | ⚠️ | `/agents/run` + `agents/roles.py`; 11 режимов как явные параметры не выделены |
+| 6.6 | Fact Checking | ⚠️ | роль `fact_checker` + промпт-заглушка 682 B; отдельного модуля проверки с блокировкой нет |
+| 6.7 | Image Engine | ⚠️ | `/media`, `adapters/media/anymodel.py`, лицензии/права в `media_assets`; поиск и генерация без ключей → 503 (честный отказ) |
+| 6.8 | Редактор с предпросмотром Telegram | ⚠️ | TipTap в зависимостях, `posts` версии + `editor_doc`; нет отдельной страницы предпросмотра Telegram-разметки |
+| 6.9 | Контент-календарь | ✅ | `/api/v1/calendar`, `Calendar.tsx` |
+| 6.10 | Approval Engine (10 статусов, hash, инвалидация) | ✅ | 20+ тестов: `test_changed_after_approval_cannot_publish`, `test_hash_tampering_blocks_publish`, `test_cancel_blocks_publish`, `test_only_owner_can_approve` |
+| 6.11 | Telegram Approval Bot | ⚠️ → ✅ | сервис и вебхук были; отдельного процесса/контейнера не было — **создан в этом проходе** (`telegram_bot/main.py`, long polling) |
+| 6.12 | Publishing Engine | ✅ | `/api/v1/publishing`, идемпотентность, `needs_review` при неопределённом ответе; **фоновая публикация по расписанию добавлена** (`app/workers/tasks.py`) |
+| 7 | 11 специализированных ролей | ⚠️ | `agents/roles.py` + 11 каталогов в `prompts/`, но объём промптов 439–1210 байт (7.6 КБ суммарно) — это заглушки, а не инструкции уровня §7 |
+| 8 | База знаний, RAG, актуальность | ⚠️ | pgvector, `/knowledge`, embeddings; нет разметки «постоянные/сезонные/устаревающие» |
+| 8.1 | Обучение на правках владельца | ✅ | `post_versions` + diff + `editor_doc` |
+| 9 | Web Dashboard | ⚠️ | 9 страниц: Dashboard, Assistant, Posts, Calendar, Analytics, Media, Analysis, Settings, Audit. Нет: Контент-план, Идеи, Research, База знаний, AI Agents, Модели |
+| 9.3 | AI Assistant (чат с Orchestrator) | ⚠️ | `Assistant.tsx` + `/agents/run`; прогресс/роли/источники в UI не проверены |
+| 10 | Управление моделями | ❌ | нет `/api/v1/models`, нет `model_configs`; выбор моделей только через `.env` |
+| 11 | Стек | ✅ | FastAPI/SQLAlchemy/Alembic/PostgreSQL/pgvector/Redis; Celery **добавлен** (отсутствовал) |
+| 12 | 23 сущности БД | ⚠️ | 22 таблицы; нет `agent_tasks`, `app_settings`, `content_metrics`, `model_configs`, `research_claims`, `research_sources`; сверх спеки — `brand_voice_profiles`, `brand_voice_examples`, `message_themes`, `telegram_approval_messages` |
+| 13 | 24 группы API | ⚠️ | 19 групп есть. Нет: `/approvals`, `/audiences`, `/content-plan`, `/ideas`, `/models`, `/research`, `/rubrics` — часть логики живёт под `/analysis` |
+| 14 | Безопасность | ⚠️ | RBAC, argon2, JWT, audit, валидация MIME/размера есть; **rate limiting отсутствует**; контейнеры переведены на non-root |
+| 15 | Структура репозитория | ⚠️ | добавлены `telegram_bot/`, `backend/app/workers/`, `infra/docker/Dockerfile.*`, `docs/DATABASE.md`, `docs/API.md`; нет `skills/`, `infra/caddy/`, `data/media|exports|backups` |
+| 16 | Docker Compose | ⚠️ → ✅ | сборка была невозможна (нет Dockerfile), healthcheck backend смотрел на `/health` (404), context бота отсутствовал — **исправлено** |
+| 17 | Unit / Integration / E2E | ⚠️ | 168 unit/integration проходят; E2E сценария (§17) нет — требует архива и тестового канала |
+| 18 | Этапы 0–10 + ADR-001…006 | ✅ | все 6 ADR на месте |
+| 19 | Правила работы | ✅ | соблюдаются (в этом проходе — тоже) |
+| 21 | Критерии готовности | ⚠️ | 12 из 26 выполнено, остальное упирается в Hermes, архив и отсутствующие модули |
+
+---
+
+## Что исправлено в этом проходе
+
+1. `backend/pyproject.toml` — объявлены импортируемые, но не заявленные зависимости
+   (`PyJWT`, `argon2-cffi`, `pgvector`), добавлен extra `worker` (`celery[redis]`,
+   `redis`, `celery-redbeat`), исправлен `readme = "../README.md"` (ломал `pip install -e .`).
+2. `backend/app/workers/` — создано Celery-приложение и задача `publish_due_posts`
+   (свип SCHEDULED-постов с публикацией только через `PublishingService`, §6.12).
+   Проверено живым worker'ом: `ping → pong`, `publish_due_posts → {'due': 0, ...}`.
+3. `telegram_bot/` — отдельный процесс long polling для бота согласования (§6.11),
+   использует тот же `ApprovalBotService`, что и вебхук.
+4. `backend/app/adapters/telegram/http_bot.py` — добавлен `get_updates`.
+5. `backend/app/core/config.py` — `redis_url`, `celery_broker_url`, `celery_result_backend`,
+   `publish_sweep_interval`.
+6. `infra/docker/Dockerfile.backend|frontend|bot`, `frontend/nginx.conf` — сборка стека.
+7. `docker-compose.yml` — healthcheck backend на `/api/v1/health`, healthcheck frontend
+   без `curl` (в `nginx:alpine` его нет), контекст сборки бота.
+8. `docs/DATABASE.md`, `docs/API.md` — сгенерированы из живой БД и OpenAPI (были заявлены
+   в §15, но отсутствовали).
+
+> Отдельно: пароль в `docker-compose.yml` **не** был испорчен — `***` в моём предыдущем
+> отчёте оказался маскировкой вывода инструмента. Файл содержал корректный
+> `${POSTGRES_PASSWORD}`; правка не потребовалась.
+
+---
+
+## Блокеры, которые кодом не закрываются
+
+| Блокер | Что нужно от владельца |
+| --- | --- |
+| `data/import/source/result.json` (2537 сообщений) | прислать файл — без него не выполняются §5, §5.5, §8, §17-E2E, §22-шаг 7 |
+| `TELEGRAM_OWNER_USER_ID` | Telegram ID владельца (сейчас пусто → бот согласования не стартует, это намеренная защита §6.11) |
+| Тестовый канал для публикации | канал + токен с правами публикации (`TELEGRAM_PUBLISH_*`) |
+| LLM-провайдер | рабочий ключ; сейчас `llm_configured: false` в `/api/v1/settings/public` |
+| Hermes как отдельный сервис (§3.1) | решение: ставить Hermes Agent на этот же VPS отдельным профилем и поднимать его API-сервер, либо зафиксировать, что ядром остаётся текущий агент |
+
+---
+
+## Приоритетный план (по §18)
+
+1. **Этап 4 (доступен сейчас):** импорт архива → просмотр истории → отчёт (§22-шаг 7),
+   сразу после получения `result.json`.
+2. **§6.4 + §13/§10:** Research Engine (`research_sources`, `research_claims`, `/research`)
+   и управление моделями (`model_configs`, `/models`) — две наиболее крупные дыры в бэкенде.
+3. **§9:** 6 недостающих страниц UI + приведение навигации к 15 пунктам.
+4. **§7:** переписать 11 промптов ролей с заглушек на полноценные инструкции.
+5. **§6.2:** контент-план и пропорции (`/content-plan`).
+6. **§14:** rate limiting.
+7. **§17:** E2E-сценарий (после архива и тестового канала).
+8. **§3.1:** развернуть Hermes отдельным сервисом и подтвердить живой вызов адаптера.
