@@ -996,3 +996,25 @@ class ModelCall(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class AppSetting(Base):
+    """Настройка, редактируемая из UI (§9): key/value, секреты шифруются.
+
+    Хранит только то, что нельзя отнести к конкретной сущности: настройки
+    провайдеров изображений. Ключи LLM живут в `model_configs`.
+    """
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str | None] = mapped_column(Text)
+    is_secret: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )

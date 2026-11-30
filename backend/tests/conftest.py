@@ -102,6 +102,7 @@ async def _engine_cleanup() -> AsyncIterator[None]:
 
         from app.domain.models import (
             Approval,
+            AppSetting,
             AudienceSegment,
             AuditLog,
             BrandVoiceExample,
@@ -130,6 +131,7 @@ async def _engine_cleanup() -> AsyncIterator[None]:
 
         async with db_session.get_session_factory()() as s:
             for model in (
+                AppSetting,
                 ResearchClaim,
                 ResearchSource,
                 PublishJob,

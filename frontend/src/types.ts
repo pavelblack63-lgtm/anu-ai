@@ -368,3 +368,75 @@ export interface PublishCheck {
   allowed: boolean;
   reason: string;
 }
+
+
+// --- AI-провайдеры (§9) ---------------------------------------------------
+
+export interface ModelConfigOut {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  base_url: string | null;
+  purpose: string;
+  priority: number;
+  enabled: boolean;
+  max_tokens: number;
+  temperature: number;
+  timeout_seconds: number;
+  input_cost_per_1k: number | null;
+  output_cost_per_1k: number | null;
+  notes: string | null;
+  has_api_key: boolean;
+  api_key_hint: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelTestResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  status_code: number | null;
+  latency_ms: number;
+  detail: string;
+  uses_env_key: boolean;
+}
+
+export interface ImageSearchStatus {
+  configured: boolean;
+  provider: string | null;
+  provider_label: string | null;
+  api_key_hint: string | null;
+  source: string;
+}
+
+export interface ImageGenerationStatus {
+  configured: boolean;
+  provider: string | null;
+  base_url: string | null;
+  model: string | null;
+  api_key_hint: string | null;
+  source: string;
+}
+
+export interface LlmStatus {
+  configured: boolean;
+  source: string;
+  purposes: Record<string, string>;
+}
+
+export interface ProvidersStatus {
+  image_search: ImageSearchStatus;
+  image_generation: ImageGenerationStatus;
+  llm: LlmStatus;
+  available_image_search_providers: Record<string, string>;
+}
+
+export interface ProviderTestOut {
+  ok: boolean;
+  detail: string;
+  status_code: number | null;
+  latency_ms: number | null;
+  results: number;
+}

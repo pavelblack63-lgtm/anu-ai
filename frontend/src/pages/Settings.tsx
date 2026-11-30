@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
-  KeyRound,
   Moon,
   RefreshCw,
   Send,
@@ -10,6 +9,7 @@ import {
   Upload,
 } from "lucide-react";
 
+import { AiProvidersCard } from "@/components/AiProvidersCard";
 import { ErrorState, LoadingState, PageHeader } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -85,7 +85,7 @@ export function SettingsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Настройки"
-        description="Только безопасные флаги. Секреты задаются в .env и никогда не возвращаются API."
+        description="AI-провайдеры настраиваются здесь. Секреты хранятся зашифрованными и наружу не отдаются."
         actions={
           <Button variant="outline" size="sm" onClick={toggleTheme}>
             {theme === "dark" ? (
@@ -171,44 +171,7 @@ export function SettingsPage() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4" /> AI-провайдеры
-            </CardTitle>
-            <CardDescription>
-              Без ключей задачи честно возвращают 503.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">LLM (текст, эмбеддинги)</span>
-              <Flag
-                ok={data.llm_configured}
-                label={data.llm_configured ? "настроен" : "не настроен"}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Поиск изображений</span>
-              <Flag
-                ok={data.image_search_configured}
-                label={data.image_search_configured ? "настроен" : "не настроен"}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Генерация изображений</span>
-              <Flag
-                ok={data.image_generation_configured}
-                label={data.image_generation_configured ? "настроен" : "не настроен"}
-              />
-            </div>
-            <div className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
-              Настройка: <code>LLM_BASE_URL</code>, <code>LLM_API_KEY</code>,{" "}
-              <code>LLM_MODEL_TEXT</code>, <code>LLM_MODEL_EMBEDDING</code> в{" "}
-              <code>.env</code>. Секреты сюда не передаются.
-            </div>
-          </CardContent>
-        </Card>
+        <AiProvidersCard />
 
         <Card>
           <CardHeader>

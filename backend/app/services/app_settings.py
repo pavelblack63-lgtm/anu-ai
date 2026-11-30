@@ -1,0 +1,216 @@
+"""Настройки медиа-провайдеров, редактируемые из UI (§9, §12).
+
+Значения лежат в таблице `app_settings` (key/value). Секреты шифруются тем же
+ключом Fernet, что и API-ключи моделей, и наружу отдаются только подсказкой
+вида `…1234`. Порядок разрешения: БД → `.env` → ничего (честный 503).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.domain.models import AppSetting
+from app.services.model_configs import ModelConfigError, ModelConfigService
+
+# Поддержанные провайдеры поиска изображений (контракт подтверждён документацией)
+IMAGE_SEARCH_PROVIDERS: dict[str, str] = {"pexels": "Pexels"}
+
+KEY_SEARCH_PROVIDER = "image_search.provider"
+KEY_SEARCH_API_KEY = "image_search.api_key"
+KEY_GEN_PROVIDER = "image_gen.provider"
+KEY_GEN_BASE_URL = "image_gen.base_url"
+KEY_GEN_MODEL = "image_gen.model"
+KEY_GEN_API_KEY = "image_gen.api_key"
+
+SECRET_KEYS = frozenset({KEY_SEARCH_API_KEY, KEY_GEN_API_KEY})
+ALLOWED_KEYS = frozenset(
+    {
+        KEY_SEARCH_PROVIDER,
+        KEY_SEARCH_API_KEY,
+        KEY_GEN_PROVIDER,
+        KEY_GEN_BASE_URL,
+        KEY_GEN_MODEL,
+        KEY_GEN_API_KEY,
+    }
+)
+
+
+class AppSettingsError(ValueError):
+    """Некорректные настройки провайдера."""
+
+
+@dataclass
+class ImageSearchSettings:
+    provider: str | None = None
+    api_key: str | None = None
+    api_key_hint: str | None = None
+    source: str = "none"
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.provider and self.api_key)
+
+
+@dataclass
+class ImageGenerationSettings:
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    api_key_hint: str | None = None
+    source: str = "none"
+    extra: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.base_url and self.model and self.api_key)
+
+
+class AppSettingsService:
+    """Чтение и запись настроек провайдеров изображений."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    # --- низкий уровень --------------------------------------------------
+
+    async def _raw(self, key: str) -> str | None:
+        row = await self.session.get(AppSetting, key)
+        return row.value if row is not None else None
+
+    async def get_value(self, key: str) -> str | None:
+        """Значение с расшифровкой секретов."""
+        if key not in ALLOWED_KEYS:
+            raise AppSettingsError(f"Неизвестный ключ настроек: {key}")
+        raw = await self._raw(key)
+        if raw is None:
+            return None
+        if key in SECRET_KEYS:
+            try:
+                return ModelConfigService.decrypt_key(raw)
+            except ModelConfigError:
+                return None
+        return raw
+
+    async def set_value(self, key: str, value: str | None) -> None:
+        """Сохраняет (или удаляет при пустом значении) настройку."""
+        if key not in ALLOWED_KEYS:
+            raise AppSettingsError(f"Неизвестный ключ настроек: {key}")
+        row = await self.session.get(AppSetting, key)
+        if value is None or value == "":
+            if row is not None:
+                await self.session.delete(row)
+                await self.session.flush()
+            return
+
+        stored = value
+        if key in SECRET_KEYS:
+            try:
+                stored, _hint = ModelConfigService.encrypt_key(value)
+            except ModelConfigError as exc:
+                raise AppSettingsError(str(exc)) from exc
+        if row is None:
+            self.session.add(AppSetting(key=key, value=stored, is_secret=key in SECRET_KEYS))
+        else:
+            row.value = stored
+            row.is_secret = key in SECRET_KEYS
+        await self.session.flush()
+
+    # --- разрешение настроек --------------------------------------------
+
+    async def image_search(self) -> ImageSearchSettings:
+        """Настройки поиска: БД → .env."""
+        settings = get_settings()
+        provider = await self.get_value(KEY_SEARCH_PROVIDER)
+        api_key = await self.get_value(KEY_SEARCH_API_KEY)
+        source = "database" if provider or api_key else "none"
+
+        if not provider and settings.image_search_provider:
+            provider = settings.image_search_provider
+            source = "env"
+        if not api_key and settings.image_search_api_key:
+            api_key = settings.image_search_api_key
+            source = "env" if source == "none" else source
+
+        hint = f"…{api_key[-4:]}" if api_key and len(api_key) >= 8 else ("…" if api_key else None)
+        return ImageSearchSettings(
+            provider=provider or None,
+            api_key=api_key or None,
+            api_key_hint=hint,
+            source=source if (provider or api_key) else "none",
+        )
+
+    async def image_generation(self) -> ImageGenerationSettings:
+        """Настройки генерации: БД → .env (image_generation_* → anymodel_*)."""
+        settings = get_settings()
+        provider = await self.get_value(KEY_GEN_PROVIDER)
+        base_url = await self.get_value(KEY_GEN_BASE_URL)
+        model = await self.get_value(KEY_GEN_MODEL)
+        api_key = await self.get_value(KEY_GEN_API_KEY)
+        source = "database" if (provider or base_url or model or api_key) else "none"
+
+        if not base_url and not model and not api_key:
+            if settings.image_generation_base_url and settings.image_generation_api_key:
+                base_url = settings.image_generation_base_url
+                api_key = settings.image_generation_api_key
+                model = settings.anymodel_image_model or model
+                provider = settings.image_generation_provider or "anymodel"
+                source = "env"
+            elif settings.anymodel_api_key and settings.anymodel_image_model:
+                base_url = settings.anymodel_base_url
+                api_key = settings.anymodel_api_key
+                model = settings.anymodel_image_model
+                provider = "anymodel"
+                source = "env"
+
+        hint = f"…{api_key[-4:]}" if api_key and len(api_key) >= 8 else ("…" if api_key else None)
+        return ImageGenerationSettings(
+            provider=provider or ("anymodel" if base_url and model else None),
+            base_url=base_url or None,
+            model=model or None,
+            api_key=api_key or None,
+            api_key_hint=hint,
+            source=source if (base_url or model or api_key) else "none",
+        )
+
+    # --- запись ----------------------------------------------------------
+
+    async def save_image_search(self, *, provider: str, api_key: str | None) -> None:
+        provider = (provider or "").strip().lower()
+        if provider not in IMAGE_SEARCH_PROVIDERS:
+            raise AppSettingsError(
+                "Поддержанные провайдеры поиска: "
+                + ", ".join(sorted(IMAGE_SEARCH_PROVIDERS))
+            )
+        await self.set_value(KEY_SEARCH_PROVIDER, provider)
+        if api_key is not None:
+            await self.set_value(KEY_SEARCH_API_KEY, api_key.strip())
+
+    async def save_image_generation(
+        self, *, base_url: str, model: str, api_key: str | None
+    ) -> None:
+        base_url = (base_url or "").strip()
+        model = (model or "").strip()
+        if not base_url.startswith(("http://", "https://")):
+            raise AppSettingsError("base_url должен начинаться с http:// или https://")
+        if not model:
+            raise AppSettingsError("Не задана модель генерации изображений")
+        await self.set_value(KEY_GEN_PROVIDER, "anymodel")
+        await self.set_value(KEY_GEN_BASE_URL, base_url)
+        await self.set_value(KEY_GEN_MODEL, model)
+        if api_key is not None:
+            await self.set_value(KEY_GEN_API_KEY, api_key.strip())
+
+    async def clear(self, keys: list[str]) -> None:
+        for key in keys:
+            await self.set_value(key, None)
+
+
+async def list_rows(session: AsyncSession) -> list[AppSetting]:
+    """Все строки настроек (для диагностики; секреты остаются шифротекстом)."""
+    result = await session.execute(select(AppSetting).order_by(AppSetting.key))
+    return list(result.scalars())

@@ -131,6 +131,23 @@ curl -s http://127.0.0.1:8000/api/v1/models/resolve/text
 ничего не настроено. Поэтому для боевых ключей достаточно завести конфиг с
 `purpose=text` (и отдельно `purpose=embeddings` для RAG).
 
+Провайдеры изображений (поиск и генерация) настраиваются на странице
+**Настройки → AI-провайдеры**: выберите провайдера (для поиска — Pexels),
+вставьте ключ и нажмите «Сохранить». Кнопка «Проверить ключ» делает реальный
+запрос к провайдеру и показывает результат. Значения хранятся в таблице
+`app_settings`, ключи — зашифрованными; `.env` используется как fallback.
+
+Те же настройки доступны по API:
+
+```bash
+curl -s http://127.0.0.1:8000/api/v1/settings/providers            # статус без секретов
+curl -s -X PUT http://127.0.0.1:8000/api/v1/settings/providers/image-search \
+  -H "Authorization: Bearer <JWT>" -H 'Content-Type: application/json' \
+  -d '{"provider": "pexels", "api_key": "<ключ>"}'
+curl -s -X POST http://127.0.0.1:8000/api/v1/settings/providers/image-search/test \
+  -H "Authorization: Bearer <JWT>"
+```
+
 Журнал вызовов и затраты:
 
 ```bash

@@ -2,8 +2,8 @@
 
 **Дата:** 2026-11-29
 **Метод:** построчная сверка разделов §1–§23 с фактическим состоянием репозитория
-`/opt/anu-ai`, живой БД (`pg_tables`, 26 таблиц), живого API (`/openapi.json`,
-86 путей) и прогона тестов (`pytest`: 238 passed, 26 skipped).
+`/opt/anu-ai`, живой БД (`pg_tables`, 27 таблиц), живого API (`/openapi.json`,
+90 путей) и прогона тестов (`pytest`: 260 passed, 26 skipped).
 
 **Статусы:** ✅ реализовано · ⚠️ частично / расхождение · ❌ отсутствует
 
@@ -30,7 +30,7 @@
 | 6.4 | Research Engine | ✅ | `/api/v1/research`: источники (URL, автор, даты, тип, доверие, тезисы, темы), утверждения FACT/INTERPRETATION/FORECAST/OPINION, привязка к публикации, ручная сверка OWNER. Правила: FACT требует доверия ≥ 3, числовые рыночные утверждения — источника statistics/report/study с доверием ≥ 4, ссылки-заглушки запрещены. 26 тестов |
 | 6.5 | Генератор публикаций (11 режимов) | ⚠️ | `/agents/run` + `agents/roles.py`; 11 режимов как явные параметры не выделены |
 | 6.6 | Fact Checking | ⚠️ | роль `fact_checker` + промпт-заглушка 682 B; отдельного модуля проверки с блокировкой нет |
-| 6.7 | Image Engine | ⚠️ | `/media`, `adapters/media/anymodel.py`, лицензии/права в `media_assets`; поиск и генерация без ключей → 503 (честный отказ) |
+| 6.7 | Image Engine | ⚠️ | `/media`, генерация `adapters/media/anymodel.py`, поиск `adapters/media/pexels.py` (Pexels API, лицензия и автор в результате); ключи и модели настраиваются в UI (`/settings`). Без ключей → 503 (честный отказ). Нет: скачивание в медиатеку в один клик из результатов поиска |
 | 6.8 | Редактор с предпросмотром Telegram | ⚠️ | TipTap в зависимостях, `posts` версии + `editor_doc`; нет отдельной страницы предпросмотра Telegram-разметки |
 | 6.9 | Контент-календарь | ✅ | `/api/v1/calendar`, `Calendar.tsx` |
 | 6.10 | Approval Engine (10 статусов, hash, инвалидация) | ✅ | 20+ тестов: `test_changed_after_approval_cannot_publish`, `test_hash_tampering_blocks_publish`, `test_cancel_blocks_publish`, `test_only_owner_can_approve` |
@@ -39,11 +39,11 @@
 | 7 | 11 специализированных ролей | ⚠️ | `agents/roles.py` + 11 каталогов в `prompts/`, но объём промптов 439–1210 байт (7.6 КБ суммарно) — это заглушки, а не инструкции уровня §7 |
 | 8 | База знаний, RAG, актуальность | ⚠️ | pgvector, `/knowledge`, embeddings; нет разметки «постоянные/сезонные/устаревающие» |
 | 8.1 | Обучение на правках владельца | ✅ | `post_versions` + diff + `editor_doc` |
-| 9 | Web Dashboard | ⚠️ | 9 страниц: Dashboard, Assistant, Posts, Calendar, Analytics, Media, Analysis, Settings, Audit. Нет: Контент-план, Идеи, Research, База знаний, AI Agents, Модели |
+| 9 | Web Dashboard | ⚠️ | 9 страниц: Dashboard, Assistant, Posts, Calendar, Analytics, Media, Analysis, Settings, Audit. `/settings` теперь рабочий: AI-провайдеры (LLM-конфиги, поиск и генерация изображений) настраиваются формой, с проверкой ключа живым запросом. Нет: Контент-план, Идеи, Research, База знаний, AI Agents, Модели как отдельные страницы |
 | 9.3 | AI Assistant (чат с Orchestrator) | ⚠️ | `Assistant.tsx` + `/agents/run`; прогресс/роли/источники в UI не проверены |
 | 10 | Управление моделями | ✅ | `model_configs` + `model_calls`, `/api/v1/models` (7 путей, 10 операций): провайдеры, назначения (7 типов), приоритеты/fallback-цепочка, проверка соединения, лимиты/таймаут/стоимость, ключи шифруются (Fernet из SECRET_KEY) и не возвращаются API. Журнал вызовов с токенами и расчётом затрат, сводка `/models/usage`. Runtime-выбор: конфиг из БД реально управляет вызовами, `.env` — fallback |
 | 11 | Стек | ✅ | FastAPI/SQLAlchemy/Alembic/PostgreSQL/pgvector/Redis; Celery **добавлен** (отсутствовал) |
-| 12 | 23 сущности БД | ⚠️ | 26 таблиц; нет `agent_tasks`, `app_settings`, `content_metrics`; сверх спеки — `model_calls`, `brand_voice_profiles`, `brand_voice_examples`, `message_themes`, `telegram_approval_messages` |
+| 12 | 23 сущности БД | ⚠️ | 27 таблиц; нет `agent_tasks`, `content_metrics`; сверх спеки — `app_settings`, `model_calls`, `brand_voice_profiles`, `brand_voice_examples`, `message_themes`, `telegram_approval_messages` |
 | 13 | 24 группы API | ⚠️ | 21 группа есть. Нет: `/approvals`, `/audiences`, `/content-plan`, `/ideas`, `/rubrics` — часть логики живёт под `/analysis`. `/research` (9 путей) и `/models` (7 путей, включая журнал и сводку затрат) реализованы |
 | 14 | Безопасность | ⚠️ | RBAC, argon2, JWT, audit, валидация MIME/размера есть; **rate limiting отсутствует**; контейнеры переведены на non-root |
 | 15 | Структура репозитория | ⚠️ | добавлены `telegram_bot/`, `backend/app/workers/`, `infra/docker/Dockerfile.*`, `docs/DATABASE.md`, `docs/API.md`; нет `skills/`, `infra/caddy/`, `data/media|exports|backups` |
@@ -93,6 +93,16 @@
     `model_configs` управляет реальными вызовами (base_url, модель, ключ, таймаут),
     `.env` остаётся fallback. Исправлен дефект: `base_url` и `api_key` собирались
     из разных провайдеров, из-за чего ключ `llm_*` уходил на `anymodel.org` (401).
+13. **Настройка провайдеров из UI (§9)** — таблица `app_settings` (миграция
+    `e1b7c4a92d05`), сервис `app/services/app_settings.py`, эндпоинты
+    `GET /settings/providers`, `PUT /settings/providers/image-search`,
+    `PUT /settings/providers/image-generation`, `POST /settings/providers/image-search/test`.
+    Секреты шифруются тем же ключом Fernet, что и ключи моделей; наружу — только
+    подсказка `…1234`. Адаптеры изображений читают настройки из БД, `.env` — fallback.
+    Новый провайдер поиска — Pexels (`adapters/media/pexels.py`), права и автор
+    сохраняются в результате; проверка ключа делает реальный запрос.
+    Страница `/settings`: формы LLM-конфигов (создание, удаление, проверка соединения),
+    поиска и генерации изображений.
 
 > Отдельно: пароль в `docker-compose.yml` **не** был испорчен — `***` в моём предыдущем
 > отчёте оказался маскировкой вывода инструмента. Файл содержал корректный

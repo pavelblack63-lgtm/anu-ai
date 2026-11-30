@@ -20,6 +20,7 @@ from app.adapters.llm.openai_compatible import OpenAICompatibleAdapter
 from app.adapters.llm.recording import RecordingLLMAdapter
 from app.adapters.media.anymodel import AnymodelImageAdapter
 from app.adapters.media.base import ImageGenerationProvider, ImageSearchProvider
+from app.adapters.media.pexels import PexelsImageSearchAdapter
 from app.adapters.storage.local import LocalStorageAdapter
 from app.adapters.telegram.http_bot import HttpTelegramBot
 from app.adapters.telegram.http_publisher import HttpTelegramPublisher
@@ -115,30 +116,36 @@ def get_storage_adapter() -> LocalStorageAdapter:
     )
 
 
-def get_image_search_provider() -> ImageSearchProvider | None:
-    """Провайдер поиска изображений.
+async def get_image_search_provider(
+    session: AsyncSession = Depends(get_session),
+) -> ImageSearchProvider | None:
+    """Провайдер поиска изображений: настройки из БД → `.env`.
 
-    Конкретные API (Unsplash/Pexels/…) не подтверждены и ключей нет.
-    Поэтому возвращается None → сервис отвечает 503, без демо-картинок.
-    Реализация добавляется вместе с подтверждённым контрактом провайдера.
+    Нет ключа — None, эндпоинт отвечает 503 (без демо-картинок).
     """
+    from app.services.app_settings import AppSettingsService
+
+    settings = await AppSettingsService(session).image_search()
+    if not settings.configured:
+        return None
+    if settings.provider == "pexels":
+        return PexelsImageSearchAdapter(settings.api_key or "")
     return None
 
 
-@lru_cache(maxsize=1)
-def get_image_generation_provider() -> ImageGenerationProvider | None:
-    """Провайдер генерации изображений (AnyModel, если заданы настройки)."""
-    settings = get_settings()
-    if not (
-        settings.anymodel_api_key
-        and settings.anymodel_base_url
-        and settings.anymodel_image_model
-    ):
+async def get_image_generation_provider(
+    session: AsyncSession = Depends(get_session),
+) -> ImageGenerationProvider | None:
+    """Провайдер генерации изображений: настройки из БД → `.env`."""
+    from app.services.app_settings import AppSettingsService
+
+    settings = await AppSettingsService(session).image_generation()
+    if not settings.configured:
         return None
     return AnymodelImageAdapter(
-        settings.anymodel_base_url,
-        settings.anymodel_api_key,
-        settings.anymodel_image_model,
+        settings.base_url or "",
+        settings.api_key or "",
+        settings.model or "",
     )
 
 
@@ -192,7 +199,6 @@ async def close_adapters() -> None:
     image_gen = get_image_generation_provider()
     if image_gen is not None:
         await image_gen.aclose()
-    get_image_generation_provider.cache_clear()
 
 
 async def get_llm_adapter_current(
