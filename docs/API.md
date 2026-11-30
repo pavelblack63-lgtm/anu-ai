@@ -1,7 +1,7 @@
 # API — MANU AI
 
 Источник: автоматическая генерация из `GET /openapi.json` запущенного backend.
-Всего путей: **84**, операций: **106**, групп: **21**.
+Всего путей: **86**, операций: **108**, групп: **21**.
 
 Базовый префикс: `/api/v1`. Авторизация: `Authorization: Bearer <JWT>` (когда `AUTH_REQUIRED=true`).
 
@@ -21,7 +21,7 @@
 | `/knowledge` | 3 |
 | `/media` | 7 |
 | `/messages` | 3 |
-| `/models` | 8 |
+| `/models` | 10 |
 | `/posts` | 12 |
 | `/publishing` | 5 |
 | `/research` | 14 |
@@ -163,8 +163,10 @@
 | --- | --- | --- |
 | GET | `/api/v1/models` | Список конфигов (без ключей) |
 | POST | `/api/v1/models` | Добавить провайдера/модель (OWNER) |
+| GET | `/api/v1/models/calls` | Журнал вызовов моделей (§10) |
 | GET | `/api/v1/models/purposes` | Назначения моделей и что реально используется |
 | GET | `/api/v1/models/resolve/{purpose}` | Цепочка fallback для назначения |
+| GET | `/api/v1/models/usage` | Токены и затраты за период (§10) |
 | DELETE | `/api/v1/models/{config_id}` | Удалить конфиг (OWNER) |
 | GET | `/api/v1/models/{config_id}` | Конфиг модели |
 | PATCH | `/api/v1/models/{config_id}` | Обновить конфиг (OWNER) |

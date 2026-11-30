@@ -165,3 +165,52 @@ async def test_delete_requires_owner_token(api_client, db_session):
     ).json()["id"]
 
     assert (await api_client.delete(f"/api/v1/models/{config_id}")).status_code in {401, 403}
+
+
+# ------------------------------------------------ Журнал вызовов и затраты
+
+
+async def test_calls_journal_and_usage_endpoints(api_client, db_session):
+    from app.services.model_calls import CallOutcome, CallRecorder
+
+    owner = await _owner(db_session)
+    headers = _auth(owner)
+    created = await api_client.post("/api/v1/models", json=PAYLOAD, headers=headers)
+    assert created.status_code == 201
+
+    recorder = CallRecorder()
+    await recorder.record(
+        CallOutcome(
+            provider="openai",
+            model="gpt-4o-mini",
+            status="ok",
+            prompt_tokens=1000,
+            completion_tokens=1000,
+            latency_ms=120,
+        )
+    )
+    await recorder.record(
+        CallOutcome(provider="openai", model="gpt-4o-mini", status="error", error="timeout")
+    )
+
+    calls = await api_client.get("/api/v1/models/calls", params={"model": "gpt-4o-mini"})
+    assert calls.status_code == 200
+    body = calls.json()
+    assert len(body) == 2
+    assert {item["status"] for item in body} == {"ok", "error"}
+    # 1000/1000 * 0.15 + 1000/1000 * 0.6 = 0.75
+    assert any(item["total_cost"] == 0.75 for item in body)
+
+    errors_only = await api_client.get("/api/v1/models/calls", params={"status": "error"})
+    assert errors_only.status_code == 200
+    assert len(errors_only.json()) == 1
+
+    usage = await api_client.get("/api/v1/models/usage", params={"days": 1})
+    assert usage.status_code == 200
+    summary = usage.json()
+    assert summary["calls"] == 2
+    assert summary["errors"] == 1
+    assert summary["prompt_tokens"] == 1000
+    assert summary["total_cost"] == 0.75
+    assert summary["by_model"][0]["model"] == "gpt-4o-mini"
+    assert summary["currency"] == "USD"

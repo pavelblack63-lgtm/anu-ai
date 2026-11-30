@@ -7,6 +7,7 @@ GET-эндпоинты возвращают конфиги без ключей (
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,13 +17,16 @@ from app.core.config import get_settings
 from app.db.session import get_session
 from app.domain.models import ModelConfig, User
 from app.schemas.model_configs import (
+    ModelCallOut,
     ModelConfigCreate,
     ModelConfigOut,
     ModelConfigUpdate,
     ModelTestResult,
     PurposesOut,
     ResolutionOut,
+    UsageSummaryOut,
 )
+from app.services.model_calls import list_calls, usage_summary
 from app.services.model_configs import (
     PURPOSES,
     ModelConfigError,
@@ -96,6 +100,50 @@ async def resolve_purpose(
         models=[config.model for config in resolved.chain]
         or ([resolved.model] if resolved.model else []),
     )
+
+
+# ---------------------------------------------------- Журнал и затраты
+
+
+@router.get(
+    "/calls",
+    response_model=list[ModelCallOut],
+    summary="Журнал вызовов моделей (§10)",
+)
+async def model_calls(
+    purpose: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    model: str | None = Query(default=None),
+    model_config_id: uuid.UUID | None = Query(default=None),
+    since: datetime | None = Query(default=None, description="ISO-время, UTC"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_session),
+) -> list[ModelCallOut]:
+    calls = await list_calls(
+        session,
+        purpose=purpose,
+        status=status_filter,
+        model=model,
+        model_config_id=model_config_id,
+        since=since,
+        limit=limit,
+        offset=offset,
+    )
+    return [ModelCallOut.model_validate(call) for call in calls]
+
+
+@router.get(
+    "/usage",
+    response_model=UsageSummaryOut,
+    summary="Токены и затраты за период (§10)",
+)
+async def model_usage(
+    days: int = Query(default=30, ge=1, le=365),
+    purpose: str | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> UsageSummaryOut:
+    return UsageSummaryOut(**await usage_summary(session, days=days, purpose=purpose))
 
 
 # ----------------------------------------------------------------- CRUD

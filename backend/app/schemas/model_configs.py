@@ -108,3 +108,47 @@ class ResolutionOut(BaseModel):
     source: str
     chain: list[ModelConfigOut]
     models: list[str]
+
+
+class ModelCallOut(BaseModel):
+    """Запись журнала вызовов (§10)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    model_config_id: uuid.UUID | None
+    purpose: str
+    provider: str | None
+    model: str | None
+    operation: str
+    status: str
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    total_tokens: int | None
+    input_cost: float | None
+    output_cost: float | None
+    total_cost: float | None
+    currency: str
+    latency_ms: int | None
+    error: str | None
+    created_at: datetime
+
+
+class UsageByModelOut(BaseModel):
+    purpose: str | None
+    model: str | None
+    calls: int
+    total_tokens: int
+    total_cost: float
+
+
+class UsageSummaryOut(BaseModel):
+    period_days: int
+    calls: int
+    errors: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_cost: float
+    avg_latency_ms: float | None
+    currency: str
+    by_model: list[UsageByModelOut]

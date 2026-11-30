@@ -2,8 +2,8 @@
 
 **Дата:** 2026-11-29
 **Метод:** построчная сверка разделов §1–§23 с фактическим состоянием репозитория
-`/opt/anu-ai`, живой БД (`pg_tables`, 25 таблиц), живого API (`/openapi.json`,
-84 пути) и прогона тестов (`pytest`: 219 passed, 26 skipped).
+`/opt/anu-ai`, живой БД (`pg_tables`, 26 таблиц), живого API (`/openapi.json`,
+86 путей) и прогона тестов (`pytest`: 238 passed, 26 skipped).
 
 **Статусы:** ✅ реализовано · ⚠️ частично / расхождение · ❌ отсутствует
 
@@ -41,10 +41,10 @@
 | 8.1 | Обучение на правках владельца | ✅ | `post_versions` + diff + `editor_doc` |
 | 9 | Web Dashboard | ⚠️ | 9 страниц: Dashboard, Assistant, Posts, Calendar, Analytics, Media, Analysis, Settings, Audit. Нет: Контент-план, Идеи, Research, База знаний, AI Agents, Модели |
 | 9.3 | AI Assistant (чат с Orchestrator) | ⚠️ | `Assistant.tsx` + `/agents/run`; прогресс/роли/источники в UI не проверены |
-| 10 | Управление моделями | ⚠️ | есть: `model_configs`, `/api/v1/models` (7 путей, 8 операций), назначения primary/text/research/classification/embeddings/vision/fact_check, приоритеты и fallback-цепочка, проверка соединения реальным запросом к провайдеру, лимиты/таймаут/стоимость, ключи шифруются (Fernet из SECRET_KEY) и наружу не отдаются. Нет: журнала вызовов и фактического учёта токенов/затрат |
+| 10 | Управление моделями | ✅ | `model_configs` + `model_calls`, `/api/v1/models` (7 путей, 10 операций): провайдеры, назначения (7 типов), приоритеты/fallback-цепочка, проверка соединения, лимиты/таймаут/стоимость, ключи шифруются (Fernet из SECRET_KEY) и не возвращаются API. Журнал вызовов с токенами и расчётом затрат, сводка `/models/usage`. Runtime-выбор: конфиг из БД реально управляет вызовами, `.env` — fallback |
 | 11 | Стек | ✅ | FastAPI/SQLAlchemy/Alembic/PostgreSQL/pgvector/Redis; Celery **добавлен** (отсутствовал) |
-| 12 | 23 сущности БД | ⚠️ | 25 таблиц; нет `agent_tasks`, `app_settings`, `content_metrics`; сверх спеки — `brand_voice_profiles`, `brand_voice_examples`, `message_themes`, `telegram_approval_messages` |
-| 13 | 24 группы API | ⚠️ | 21 группа есть. Нет: `/approvals`, `/audiences`, `/content-plan`, `/ideas`, `/rubrics` — часть логики живёт под `/analysis`. `/research` (9 путей) и `/models` (7 путей) реализованы |
+| 12 | 23 сущности БД | ⚠️ | 26 таблиц; нет `agent_tasks`, `app_settings`, `content_metrics`; сверх спеки — `model_calls`, `brand_voice_profiles`, `brand_voice_examples`, `message_themes`, `telegram_approval_messages` |
+| 13 | 24 группы API | ⚠️ | 21 группа есть. Нет: `/approvals`, `/audiences`, `/content-plan`, `/ideas`, `/rubrics` — часть логики живёт под `/analysis`. `/research` (9 путей) и `/models` (7 путей, включая журнал и сводку затрат) реализованы |
 | 14 | Безопасность | ⚠️ | RBAC, argon2, JWT, audit, валидация MIME/размера есть; **rate limiting отсутствует**; контейнеры переведены на non-root |
 | 15 | Структура репозитория | ⚠️ | добавлены `telegram_bot/`, `backend/app/workers/`, `infra/docker/Dockerfile.*`, `docs/DATABASE.md`, `docs/API.md`; нет `skills/`, `infra/caddy/`, `data/media|exports|backups` |
 | 16 | Docker Compose | ⚠️ → ✅ | сборка была невозможна (нет Dockerfile), healthcheck backend смотрел на `/health` (404), context бота отсутствовал — **исправлено** |
@@ -85,6 +85,14 @@
     назначения моделей по типу задачи, приоритеты и fallback-цепочка, проверка
     соединения реальным HTTP-запросом, лимиты/таймаут/стоимость. Значения из `.env`
     (`LLM_*_MODEL`) работают как fallback, пока в БД нет конфига.
+11. **Журнал вызовов и затраты (§10)** — таблица `model_calls` (миграция `d5e07b3c9a18`),
+    обёртка `RecordingLLMAdapter` над LLM-адаптером, расчёт стоимости по ценам
+    конфига, `GET /models/calls` и `GET /models/usage`. Ошибка записи в журнал
+    не ломает вызов; при отсутствии цен стоимость остаётся NULL, а не выдумывается.
+12. **Runtime-выбор модели (§10)** — `get_llm_adapter_current`: включённый конфиг из
+    `model_configs` управляет реальными вызовами (base_url, модель, ключ, таймаут),
+    `.env` остаётся fallback. Исправлен дефект: `base_url` и `api_key` собирались
+    из разных провайдеров, из-за чего ключ `llm_*` уходил на `anymodel.org` (401).
 
 > Отдельно: пароль в `docker-compose.yml` **не** был испорчен — `***` в моём предыдущем
 > отчёте оказался маскировкой вывода инструмента. Файл содержал корректный
@@ -108,8 +116,7 @@
 
 1. **Этап 4 (доступен сейчас):** импорт архива → просмотр истории → отчёт (§22-шаг 7),
    сразу после получения `result.json`.
-2. **§10 (остаток):** журнал вызовов моделей и учёт токенов/затрат (`model_calls`).
-3. **§9:** 6 недостающих страниц UI + приведение навигации к 15 пунктам
+2. **§9:** 6 недостающих страниц UI + приведение навигации к 15 пунктам
    (Research Engine и `/models` готовы — страницам нужен только API).
 4. **§7:** переписать 11 промптов ролей с заглушек на полноценные инструкции.
 5. **§6.2:** контент-план и пропорции (`/content-plan`).

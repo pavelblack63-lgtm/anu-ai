@@ -956,3 +956,43 @@ class ModelConfig(Base, TimestampMixin):
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+
+class ModelCall(Base):
+    """Журнал вызовов моделей (§10): токены, задержка, стоимость, ошибки.
+
+    Запись неизменяема и создаётся обёрткой над LLM-адаптером. Ошибка
+    записи не должна ломать сам вызов модели, поэтому журнал ведётся
+    в отдельной транзакции.
+    """
+
+    __tablename__ = "model_calls"
+    __table_args__ = (
+        Index("ix_model_calls_created_at", "created_at"),
+        Index("ix_model_calls_purpose", "purpose"),
+        Index("ix_model_calls_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    model_config_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("model_configs.id", ondelete="SET NULL")
+    )
+    # Назначение (§10): text | research | classification | embeddings | ...
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, default="unspecified")
+    provider: Mapped[str | None] = mapped_column(String(32))
+    model: Mapped[str | None] = mapped_column(String(128))
+    # chat | embed | vision
+    operation: Mapped[str] = mapped_column(String(16), nullable=False, default="chat")
+    # ok | error
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer)
+    total_tokens: Mapped[int | None] = mapped_column(Integer)
+    input_cost: Mapped[float | None] = mapped_column(Numeric(12, 6))
+    output_cost: Mapped[float | None] = mapped_column(Numeric(12, 6))
+    total_cost: Mapped[float | None] = mapped_column(Numeric(12, 6))
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(String(512))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
