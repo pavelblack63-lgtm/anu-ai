@@ -27,6 +27,7 @@ from app.api.routes import (
     knowledge,
     media,
     messages,
+    models,
     posts,
     publishing,
     research,
@@ -118,6 +119,7 @@ def create_app() -> FastAPI:
     app.include_router(telegram_bot.router, prefix="/api/v1")
     app.include_router(publishing.router, prefix="/api/v1", dependencies=protected)
     app.include_router(research.router, prefix="/api/v1", dependencies=protected)
+    app.include_router(models.router, prefix="/api/v1", dependencies=protected)
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(audit.router, prefix="/api/v1")
 

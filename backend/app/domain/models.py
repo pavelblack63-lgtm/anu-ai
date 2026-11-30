@@ -17,6 +17,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -910,3 +911,48 @@ class ResearchClaim(Base, TimestampMixin):
     notes: Mapped[str | None] = mapped_column(Text)
 
     source: Mapped[ResearchSource] = relationship(back_populates="claims")
+
+# =====================================================================
+# Управление моделями (Этап 5, §10)
+# =====================================================================
+
+
+class ModelConfig(Base, TimestampMixin):
+    """Настройка провайдера и модели под конкретное назначение (§10).
+
+    Назначения (`purpose`) разделяют модели по типу задачи:
+    primary | text | research | classification | embeddings | vision | fact_check.
+    Внутри назначения конфиги упорядочены `priority` — это цепочка fallback:
+    используется первый рабочий, остальные только при ошибке.
+    """
+
+    __tablename__ = "model_configs"
+    __table_args__ = (
+        UniqueConstraint("purpose", "priority", name="uq_model_configs_purpose_priority"),
+        Index("ix_model_configs_purpose_enabled", "purpose", "enabled"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    # openai | anthropic | gemini | openrouter | hermes | custom
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    base_url: Mapped[str | None] = mapped_column(String(512))
+    # Ключ хранится только в зашифрованном виде (Fernet, ключ из SECRET_KEY).
+    # Наружу отдаётся лишь api_key_hint (последние 4 символа).
+    api_key_ciphertext: Mapped[str | None] = mapped_column(Text)
+    api_key_hint: Mapped[str | None] = mapped_column(String(16))
+    # Назначение модели (§10): primary | text | research | ...
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, default="primary")
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    max_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=2000)
+    temperature: Mapped[float] = mapped_column(Float, nullable=False, default=0.7)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    # Стоимость для учёта затрат (§10), если провайдер её публикует
+    input_cost_per_1k: Mapped[float | None] = mapped_column(Numeric(10, 6))
+    output_cost_per_1k: Mapped[float | None] = mapped_column(Numeric(10, 6))
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )

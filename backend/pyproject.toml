@@ -23,6 +23,8 @@ dependencies = [
     "PyJWT>=2.9",
     "argon2-cffi>=23.1",
     "pgvector>=0.2.5",
+    # Шифрование API-ключей провайдеров в model_configs (§10, §14)
+    "cryptography>=42",
 ]
 
 [project.optional-dependencies]

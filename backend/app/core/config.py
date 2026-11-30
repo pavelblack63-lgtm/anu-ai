@@ -74,6 +74,21 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 2000
     llm_temperature: float = 0.7
 
+    # --- Модели по назначениям (§10) ---
+    # Значения из .env действуют как значение по умолчанию, пока в БД
+    # (model_configs) нет конфига для соответствующего назначения.
+    llm_primary_model: str = ""
+    llm_generation_model: str = ""
+    llm_research_model: str = ""
+    llm_classification_model: str = ""
+    llm_embeddings_model: str = ""
+    llm_vision_model: str = ""
+    llm_fact_check_model: str = ""
+
+    # Мастер-ключ для шифрования API-ключей провайдеров в БД (§10, §14).
+    # Пусто → сохранение ключей через UI запрещено (только .env).
+    secret_key: str = ""
+
     # Каталог промптов ролей (по умолчанию — <корень проекта>/prompts)
     prompts_dir: str = ""
 

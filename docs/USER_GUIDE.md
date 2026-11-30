@@ -90,11 +90,42 @@ curl -X POST http://127.0.0.1:8000/api/v1/import -H 'Content-Type: application/j
 | EDITOR | создание и правка публикаций |
 | VIEWER | только чтение |
 
-## 7. Модели и провайдеры
+## 7. Модели и провайдеры (§10)
 
-Пока настраиваются через `.env`: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_TEXT`,
-`LLM_MODEL_EMBEDDING` или AnyModel (`ANYMODEL_*`). Управление моделями через UI
-(`/api/v1/models`) не реализовано — см. `docs/GAP-ANALYSIS.md` §10.
+Два уровня настройки, приоритет — у базы данных:
+
+1. **`.env`** (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_TEXT`,
+   `LLM_PRIMARY_MODEL`, `LLM_GENERATION_MODEL`, `LLM_RESEARCH_MODEL`,
+   `LLM_CLASSIFICATION_MODEL`, `LLM_EMBEDDINGS_MODEL`, `LLM_VISION_MODEL`,
+   `LLM_FACT_CHECK_MODEL`, либо `ANYMODEL_*`) — работает всегда.
+2. **`model_configs` через `/api/v1/models`** — перекрывает `.env` для своего
+   назначения. Требует роли OWNER: ключи провайдеров — секреты.
+
+```bash
+# что реально используется по каждому назначению
+curl -s http://127.0.0.1:8000/api/v1/models/purposes
+
+# добавить конфиг (ключ шифруется, в ответ не попадает)
+curl -X POST http://127.0.0.1:8000/api/v1/models \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"openai-text","provider":"openai","model":"gpt-4o-mini",
+       "purpose":"text","priority":1,"api_key":"sk-..."}'
+
+# проверить соединение реальным запросом к провайдеру
+curl -X POST http://127.0.0.1:8000/api/v1/models/$ID/test -H "Authorization: Bearer $TOKEN"
+
+# цепочка fallback для назначения
+curl -s http://127.0.0.1:8000/api/v1/models/resolve/text
+```
+
+Назначения (`purpose`): `primary`, `text`, `research`, `classification`,
+`embeddings`, `vision`, `fact_check`. Внутри назначения `priority` 1…10 задаёт
+порядок: используется первый рабочий конфиг, остальные — только при ошибке.
+
+Ключи хранятся зашифрованными (Fernet, ключ выводится из `SECRET_KEY`).
+Если `SECRET_KEY` пуст, сохранение ключей через API запрещено — работают только
+ключи из окружения. Журнал вызовов моделей пока не ведётся (см.
+`docs/GAP-ANALYSIS.md` §10).
 
 Проверить, что провайдер виден:
 
