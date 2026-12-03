@@ -302,3 +302,45 @@ hermes update
 - [ ] Backup выполняется, восстановление проверено
 - [ ] Документация актуальна
 - [ ] Критические тесты проходят
+
+---
+
+## 12. Фактическое развёртывание (2026-12-03)
+
+Развёртывание отличается от проектной схемы §3: **TLS и внешний вход делает хостовый
+nginx, а не Caddy** (Caddy на сервере не установлен, `/etc/caddy` отсутствует). Это не
+меняет архитектуру приложения, но фиксируется здесь, чтобы не искать несуществующий
+Caddyfile.
+
+```
+Интернет
+  │
+  ├── manu-stilist.duckdns.org ──► 127.0.0.1:9119  (Hermes chat UI, существующий сервис)
+  │
+  └── app.manu-stilist.duckdns.org ──► 127.0.0.1:3000  (frontend-контейнер MANU)
+                                            │
+                                            └── /api/ ──► backend:8000 (внутр. сеть compose)
+```
+
+| Что | Значение |
+| --- | --- |
+| Домен приложения | `app.manu-stilist.duckdns.org` (A → 45.88.67.34 через DuckDNS) |
+| Vhost | `/etc/nginx/sites-available/manu-app` → symlink в `sites-enabled` |
+| Сертификат | Let's Encrypt, `/etc/letsencrypt/live/app.manu-stilist.duckdns.org/` |
+| Продление | `certbot.timer` (systemd), продление тем же nginx-плагином |
+| Апекс-домен | не тронут: `manu-stilist.duckdns.org` продолжает вести на Hermes |
+
+Проверка:
+
+```bash
+curl -s https://app.manu-stilist.duckdns.org/api/v1/health
+curl -sI http://app.manu-stilist.duckdns.org/            # 301 → https
+sudo openssl x509 -in /etc/letsencrypt/live/app.manu-stilist.duckdns.org/fullchain.pem \
+  -noout -subject -dates
+```
+
+**Открытый вопрос безопасности.** Приложение опубликовано с `AUTH_REQUIRED=false` и
+`ENVIRONMENT=development` (значения в `/opt/anu-ai/.env`), единственный пользователь —
+`admin@example.com` с ролью OWNER. До включения обязательной аутентификации панель
+доступна без логина. Перед эксплуатацией: `AUTH_REQUIRED=true`, реальный email владельца
+и смена пароля, `ENVIRONMENT=production`.
