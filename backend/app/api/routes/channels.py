@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import require_owner
 from app.db.session import get_session
-from app.domain.models import Channel, ImportedMessage
-from app.schemas.telegram import ChannelOut
+from app.domain.models import Channel, ImportedMessage, User
+from app.schemas.telegram import ChannelOut, ChannelUpdate
 
 router = APIRouter(prefix="/channels", tags=["channels"])
 
@@ -30,6 +31,24 @@ async def get_channel(
     channel = await session.scalar(select(Channel).where(Channel.id == channel_id))
     if channel is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Канал не найден")
+    return channel
+
+
+@router.put("/{channel_id}", response_model=ChannelOut, summary="Настройки канала (OWNER)")
+async def update_channel(
+    channel_id: uuid.UUID,
+    payload: ChannelUpdate,
+    _: User = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+) -> Channel:
+    """Подпись автора, добавляемая к постам канала."""
+    channel = await session.scalar(select(Channel).where(Channel.id == channel_id))
+    if channel is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Канал не найден")
+    if "signature" in payload.model_fields_set:
+        channel.signature = (payload.signature or "").strip() or None
+        await session.commit()
+        await session.refresh(channel)
     return channel
 
 

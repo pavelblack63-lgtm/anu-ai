@@ -98,6 +98,23 @@ def compute_content_hash(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def apply_signature(content: str, signature: str | None) -> str:
+    """Добавляет подпись канала к тексту идемпотентно.
+
+    Подпись входит в версию поста, поэтому approval и content_hash
+    считаются уже по финальному тексту (нельзя дописывать при публикации).
+    """
+    body = (content or "").rstrip()
+    sig = (signature or "").strip()
+    if not sig:
+        return content
+    if body.endswith(sig):
+        return body
+    if not body:
+        return sig
+    return f"{body}\n\n{sig}"
+
+
 class PostService:
     """Управление публикациями и согласованием."""
 
@@ -154,6 +171,8 @@ class PostService:
         channel = await self.session.scalar(select(Channel).where(Channel.id == channel_id))
         if channel is None:
             raise PostNotFound("Канал не найден")
+
+        content = apply_signature(content, channel.signature)
 
         post = Post(
             channel_id=channel_id,
@@ -239,6 +258,9 @@ class PostService:
             editor_doc if editor_doc is not None else (current.editor_doc if current else None)
         )
         new_media = media_ids if media_ids is not None else (current.media_ids if current else None)
+
+        channel = await self.session.scalar(select(Channel).where(Channel.id == post.channel_id))
+        new_content = apply_signature(new_content, channel.signature if channel else None)
 
         await self._invalidate(post_id, "Изменён контент публикации")
         version = self._new_version(

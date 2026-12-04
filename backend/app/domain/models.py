@@ -115,6 +115,8 @@ class Channel(Base, TimestampMixin):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     # public_channel / private_channel / group / ...
     channel_type: Mapped[str] = mapped_column(String(64), nullable=False, default="unknown")
+    # Подпись автора, добавляемая к тексту при создании версии (§ авторство)
+    signature: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     import_batches: Mapped[list[ImportBatch]] = relationship(
         back_populates="channel", cascade="all, delete-orphan"

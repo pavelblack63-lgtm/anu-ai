@@ -235,7 +235,14 @@ class ChannelOut(BaseModel):
     username: str | None
     title: str
     channel_type: str
+    signature: str | None = None
     created_at: datetime
+
+
+class ChannelUpdate(BaseModel):
+    """Настройки канала: подпись автора."""
+
+    signature: str | None = Field(default=None, max_length=160)
 
 
 class HealthOut(BaseModel):
