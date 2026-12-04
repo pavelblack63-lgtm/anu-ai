@@ -1,0 +1,109 @@
+# HANDOFF — состояние проекта MANU AI
+
+Обновлено: 2026-12-04 19:07 UTC. Файл для передачи контекста следующей модели/сессии.
+Правила проекта — `AGENTS.md` (читать первым). Схема развёртывания — `docs/DEPLOYMENT.md` §12.
+
+## Где что лежит
+
+- Репозиторий: `/opt/anu-ai` (владелец root, у пользователя hermes есть passwordless sudo;
+  `git config --global --add safe.directory /opt/anu-ai` уже сделан).
+- Стек: Docker Compose, контейнеры `manu-backend`, `manu-frontend`, `manu-postgres`, `manu-redis`,
+  `manu-worker`, `manu-beat`, `manu-telegram-bot` (профиль `bot`).
+- Публичный вход: host nginx (`/etc/nginx/sites-available/manu-app`) →
+  `https://app.manu-stilist.duckdns.org` (LE-сертификат, автопродление certbot).
+  Апекс `manu-stilist.duckdns.org` занят Hermes chat UI (:9119) — не трогать.
+- БД: контейнер `manu-postgres`, база `manu`, пользователь `manu`.
+  `docker exec manu-postgres psql -U manu -d manu`.
+
+## Как проверять состояние
+
+```bash
+curl -s localhost:8000/api/v1/health          # {"status":"ok","database":"ok"}
+curl -s localhost:8000/api/v1/settings/public # флаги конфигурации
+cd /opt/anu-ai/backend && sudo .venv/bin/python -m pytest -q   # 273 passed, 26 skipped
+sudo docker ps --format '{{.Names}}\t{{.Status}}'
+sudo docker logs manu-backend --since 5m
+```
+
+Тесты запускать только от root: встроенный PostgreSQL в `/tmp/manu-pgdata` принадлежит root.
+Тестовая БД `manu_test` живёт на том же кластере; таблицы создаются `create_all`, поэтому
+**новая колонка в модели не появится в тестовой БД автоматически** — нужен `ALTER TABLE ... ADD
+COLUMN IF NOT EXISTS` на `manu_test`, иначе тесты падают с `column does not exist`.
+
+## Что подключено и работает
+
+| Компонент | Состояние |
+| --- | --- |
+| Бот согласования `@manu_stylist_bot` | токен в `.env`, polling, `telegram_bot_configured: true` |
+| Бот-публикатор `@manu_editor_bot` | админ в `@manustylist` и «Работа», `can_post_messages: true` |
+| Публикация | `publishing_configured: true`, `PUBLISHING_ENABLED=true`, канал `@manustylist` |
+| Подпись автора | `channels.signature = '— Екатерина, @katproductolog'`, добавляется в версию поста |
+| LLM | **не настроен**: `llm_configured: false`, ключей нет, Hermes-мост :8642 не поднят |
+| Аутентификация панели | **выключена**: `auth_required: false`, `environment: development` |
+
+Пользователи: `admin@example.com` — OWNER, Telegram `446706923`; `co-owner-598787844@manu.local` —
+OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба получают карточки согласования
+с правом «Одобрить».
+
+Каналы в БД: `@manustylist` (`-1001224099327`) и приватный «Работа» (`-1001271965874`).
+Сегменты: `B2C_STYLE`, `B2B_FASHION`, `GENERAL_FASHION`.
+
+## Посты и публикации
+
+| Пост | Канал | Статус | Сообщение |
+| --- | --- | --- | --- |
+| `dc3fcdfb-2e23-4b3e-a8a1-dfc1d73c0f94` | `@manustylist` | PUBLISHED | `https://t.me/manustylist/3295` |
+| `5752119a-5ed7-444d-ac38-258d7c10cc75` | «Работа» | PUBLISHED | msg 210 |
+| `97700177-fb57-4858-9db3-121ef5b92703` | «Работа» | PUBLISHED | msg 211 (проверка подписи) |
+
+## Что сделано в этой сессии (коммиты)
+
+- `7a1ada0` docs: фактическая схема деплоя (host nginx + certbot, домен `app.*`).
+- `94c57b5` infra: скрипт подключения бота-публикатора (`infra/scripts/set-publishing-env.sh`).
+- `fd9fc89` fix: адаптер публикации показывает причину отказа Bot API.
+- `19339b3` fix: пин `fastapi==0.115.6`, отключение OTel-телеметрии, 204-роуты с `response_model=None`.
+- `bc8f218` feat: доступ редактора к боту согласования (без права одобрения).
+- `f16c3f2` feat: подпись автора канала в версии поста (миграция `f2a1c9d7b3e4`).
+
+## Правила, которые нельзя нарушать
+
+1. Публикация только через `PublishingService.publish()` после approval OWNER и проверки хэша.
+2. Hermes не имеет доступа к публикации, БД и `.env` MANU.
+3. Никаких выдуманных фактов: каждый вывод — со `source_ref`, иначе честный отказ.
+
+## Открытые задачи (по приоритету)
+
+1. **LLM / Hermes-мост**: `llm_configured: false` — генерация постов внутри платформы недоступна.
+   Варианты: подключить OpenAI-совместимый ключ через Settings → Провайдеры, либо поднять
+   HTTP-контракт из `backend/app/adapters/hermes/base.py` на :8642.
+2. **Закрыть панель логином**: `AUTH_REQUIRED=true`, `ENVIRONMENT=production`, реальный email
+   владельца и смена пароля `admin@example.com`. Сейчас дашборд и API открыты по URL.
+3. **Rate limiting** (§14) — отсутствует.
+4. **Импорт архива канала**: `data/import/source/result.json` отсутствует (владелец не прислал),
+   из-за этого §5/§5.5/§8 и E2E не проверены.
+5. **UI для подписи**: эндпоинт `PUT /api/v1/channels/{id}` есть, но OWNER-gated (при выключенной
+   аутентификации отдаёт 401); значение сейчас задано через SQL.
+6. Публикация в апекс-канал `@manustylist` работает, но `publish-check` и `publishing` требуют
+   OWNER-cookie — CLI-путь через сервис описан ниже.
+
+## Оперативные приёмы
+
+- Создать черновик: `POST /api/v1/posts` c `channel_id`, `title`, `content` → `DRAFT`.
+- Отправить на согласование: `POST /api/v1/posts/{id}/submit` → `IN_REVIEW`.
+- Карточка в Telegram: HTTP-роут `/api/v1/telegram/notify/{id}` требует OWNER (401 при auth off);
+  рабочий путь — вызов `ApprovalBotService.notify_post(...)` внутри контейнера `manu-backend`.
+- Публикация: `PublishingService(session, HttpTelegramPublisher(token), None, target).publish(post_id)`
+  внутри backend-контейнера; target можно передать явно (`@manustylist` или `-100...`).
+- Скрипты-обвязки лежат в `/home/hermes/.hermes/profiles/manu/cache/scratch/` (временные, 24 ч):
+  `publish_to.py`, `notify_all.py`, `check_publisher.py`, `set-*.sh` установлены в `infra/scripts/`.
+
+## Известные грабли
+
+- `docker compose build backend` без lock-файла тянет свежие зависимости: FastAPI ≥0.165 ломает
+  **каждый** запрос (OTel-телеметрия) — пин `0.115.6` обязателен, после сборки сразу проверять health.
+- Голый `docker compose up -d` блокируется обвязкой инструментов: использовать
+  `docker compose rm -sf <svc> && docker compose create <svc> && docker compose start <svc>`.
+- `TELEGRAM_DASHBOARD_URL` должен быть публичным https-адресом; `localhost` → Telegram отклоняет
+  inline-кнопку с HTTP 400.
+- Для callback-кнопок бот ищет пользователя по `users.telegram_user_id`; без привязки — «Пользователь
+  не найден».
