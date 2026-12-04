@@ -189,7 +189,18 @@ class HttpTelegramPublisher:
                 f"Telegram {method}: HTTP {response.status_code} — результат неизвестен"
             )
         if response.status_code >= 400:
-            raise AdapterResponseError(f"Telegram {method}: HTTP {response.status_code}")
+            # Причина отказа важна для диагностики (403 «не админ» ≠ 400 «кривой запрос»).
+            # Описание Telegram не содержит токен и безопасно для логов.
+            detail = ""
+            try:
+                body = response.json()
+                detail = str(body.get("description") or "").strip()
+            except ValueError:
+                detail = ""
+            suffix = f": {detail}" if detail else ""
+            raise AdapterResponseError(
+                f"Telegram {method}: HTTP {response.status_code}{suffix}"
+            )
 
         try:
             payload = response.json()
