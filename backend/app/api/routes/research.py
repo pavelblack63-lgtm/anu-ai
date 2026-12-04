@@ -144,6 +144,7 @@ async def update_source(
 @router.delete(
     "/sources/{source_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
     summary="Удалить источник вместе с утверждениями",
 )
 async def delete_source(
@@ -242,6 +243,7 @@ async def update_claim(
 @router.delete(
     "/claims/{claim_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
     summary="Удалить утверждение",
 )
 async def delete_claim(

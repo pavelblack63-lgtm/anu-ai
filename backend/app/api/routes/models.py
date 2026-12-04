@@ -229,6 +229,7 @@ async def update_config(
 @router.delete(
     "/{config_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
     summary="Удалить конфиг (OWNER)",
 )
 async def delete_config(

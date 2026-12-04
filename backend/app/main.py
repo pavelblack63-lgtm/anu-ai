@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
+from typing import Any
+
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -64,18 +67,24 @@ def create_app() -> FastAPI:
     """Фабрика приложения (используется в тестах)."""
     settings = get_settings()
 
-    app = FastAPI(
-        title=settings.app_name,
-        version=__version__,
-        description=(
+    app_kwargs: dict[str, Any] = {
+        "title": settings.app_name,
+        "version": __version__,
+        "description": (
             "MANU AI — интеллектуальная платформа управления Telegram-каналом "
             "@manustylist. Первый вертикальный срез: импорт архива, "
             "просмотр истории, отчёт импорта."
         ),
-        docs_url="/docs" if settings.environment != "production" else None,
-        redoc_url="/redoc" if settings.environment != "production" else None,
-        lifespan=lifespan,
-    )
+        "docs_url": "/docs" if settings.environment != "production" else None,
+        "redoc_url": "/redoc" if settings.environment != "production" else None,
+        "lifespan": lifespan,
+    }
+    # FastAPI ≥0.165 включает нативную OTel-телеметрию, которая падает на
+    # несовместимой версии opentelemetry-api и роняет КАЖДЫЙ запрос.
+    # Телеметрия проекту не нужна — выключаем, если параметр поддерживается.
+    if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+        app_kwargs["telemetry"] = {"tracing": False, "metrics": False, "logging": False}
+    app = FastAPI(**app_kwargs)
 
     app.add_middleware(
         CORSMiddleware,

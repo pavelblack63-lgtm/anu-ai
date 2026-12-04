@@ -86,7 +86,12 @@ async def me(
     return await build_user_out(session, user)
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, summary="Выход")
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Выход",
+)
 async def logout(
     request: Request,
     user: User = Depends(get_current_user),

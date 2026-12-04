@@ -117,6 +117,7 @@ async def update_rubric(
 @router.delete(
     "/rubrics/{rubric_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
     summary="Архивировать/удалить рубрику",
 )
 async def delete_rubric(
@@ -207,6 +208,7 @@ async def update_segment(
 @router.delete(
     "/segments/{segment_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
     summary="Удалить сегмент",
 )
 async def delete_segment(
@@ -521,6 +523,7 @@ async def update_content_idea(
 @router.delete(
     "/ideas/{idea_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
     summary="Удалить идею контента",
 )
 async def delete_content_idea(
