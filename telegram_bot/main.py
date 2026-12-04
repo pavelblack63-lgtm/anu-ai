@@ -19,12 +19,16 @@ import asyncio
 import logging
 import sys
 
+from sqlalchemy import select
+
 from app.adapters.errors import AdapterError
 from app.adapters.telegram.http_bot import HttpTelegramBot
 from app.core.config import get_settings
 from app.db.session import dispose_engine, get_session_factory
+from app.domain.models import User
 from app.services.app_settings import AppSettingsService
 from app.services.approval_bot import ApprovalBotService
+from app.services.auth import get_user_roles
 
 logger = logging.getLogger("manu.telegram_bot")
 
@@ -40,8 +44,29 @@ def _configure_logging(level: str) -> None:
     )
 
 
+async def _allowed_users() -> dict[int, set[str]]:
+    """Telegram ID → роли для активных пользователей, привязанных к Telegram."""
+    async with get_session_factory()() as session:
+        users = (
+            await session.scalars(
+                select(User).where(
+                    User.is_active.is_(True), User.telegram_user_id.is_not(None)
+                )
+            )
+        ).all()
+        return {
+            int(user.telegram_user_id): set(await get_user_roles(session, user.id))
+            for user in users
+            if user.telegram_user_id is not None
+        }
+
+
 async def _handle_message(
-    bot: HttpTelegramBot, update: dict, owner_id: int, dashboard_url: str
+    bot: HttpTelegramBot,
+    update: dict,
+    owner_id: int,
+    dashboard_url: str,
+    allowed: dict[int, set[str]] | None = None,
 ) -> None:
     """Минимальный ответ на /start и /help — без бизнес-логики согласования."""
     message = update.get("message")
@@ -57,9 +82,11 @@ async def _handle_message(
     if not text.startswith("/"):
         return
 
-    if from_id != owner_id:
+    allowlist = set(allowed or {})
+    allowlist.add(owner_id)
+    if from_id not in allowlist:
         # §6.11: посторонний не получает ни согласования, ни деталей
-        await bot.send_message(chat_id, "Доступ только для владельца канала.")
+        await bot.send_message(chat_id, "Доступ только для участников редакции.")
         return
 
     if text.startswith(("/start", "/help")):
@@ -109,15 +136,20 @@ async def run() -> None:
                 await asyncio.sleep(BACKOFF_SECONDS)
                 continue
 
+            allowed = await _allowed_users()
             for update in updates:
                 update_id = update.get("update_id")
                 if isinstance(update_id, int):
                     offset = update_id + 1
                 try:
-                    await _handle_message(bot, update, owner_id, dashboard_url)
+                    await _handle_message(bot, update, owner_id, dashboard_url, allowed)
                     async with get_session_factory()() as session:
                         service = ApprovalBotService(session, bot)
-                        result = await service.handle_update(update, owner_telegram_id=owner_id)
+                        result = await service.handle_update(
+                            update,
+                            owner_telegram_id=owner_id,
+                            allowed_user_ids=set(allowed),
+                        )
                         await session.commit()
                     if result.get("handled"):
                         logger.info("update %s: %s", update_id, result)

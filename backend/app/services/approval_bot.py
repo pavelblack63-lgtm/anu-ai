@@ -67,6 +67,7 @@ class ApprovalBotService:
         *,
         chat_id: int,
         dashboard_url: str,
+        allow_approve: bool = True,
     ) -> TelegramApprovalMessage:
         if self.bot is None:
             raise BotNotConfigured("Telegram Bot токен не настроен")
@@ -81,18 +82,7 @@ class ApprovalBotService:
 
         token = secrets.token_urlsafe(32)
         text = self._notification_text(post, version, dashboard_url)
-        keyboard = {
-            "inline_keyboard": [
-                [
-                    {"text": "✅ Одобрить", "callback_data": f"approve:{token}"},
-                    {"text": "❌ Отклонить", "callback_data": f"reject:{token}"},
-                ],
-                [
-                    {"text": "↩️ На доработку", "callback_data": f"revise:{token}"},
-                    {"text": "Открыть Dashboard", "url": dashboard_url},
-                ],
-            ]
-        }
+        keyboard = self._keyboard(token, dashboard_url, allow_approve=allow_approve)
 
         message = await self.bot.send_message(chat_id, text, reply_markup=keyboard)
         row = TelegramApprovalMessage(
@@ -114,6 +104,7 @@ class ApprovalBotService:
         update: dict[str, Any],
         *,
         owner_telegram_id: int | None,
+        allowed_user_ids: set[int] | None = None,
     ) -> dict[str, Any]:
         if self.bot is None:
             raise BotNotConfigured("Telegram Bot токен не настроен")
@@ -128,7 +119,9 @@ class ApprovalBotService:
         from_data = callback.get("from")
         from_id = int(from_data.get("id")) if isinstance(from_data, dict) else 0
 
-        if from_id != owner_telegram_id:
+        allowed = set(allowed_user_ids or set())
+        allowed.add(int(owner_telegram_id))
+        if from_id not in allowed:
             await self._answer(callback_id, "Нет доступа")
             return {"handled": False, "reason": "not_owner"}
 
@@ -155,9 +148,13 @@ class ApprovalBotService:
             return {"handled": False, "reason": "unknown_user"}
 
         roles = await get_user_roles(self.session, user.id)
-        if "OWNER" not in roles:
-            await self._answer(callback_id, "Требуется роль OWNER")
+        # Одобрять может только OWNER (§ iron rule 1); редактор — отклонять/дорабатывать.
+        if action == "approve" and "OWNER" not in roles:
+            await self._answer(callback_id, "Одобрить может только владелец")
             return {"handled": False, "reason": "not_owner_role"}
+        if action in {"reject", "revise"} and not ({"OWNER", "EDITOR"} & set(roles)):
+            await self._answer(callback_id, "Требуется роль OWNER или EDITOR")
+            return {"handled": False, "reason": "no_action_role"}
 
         posts = PostService(self.session)
         version = await posts.current_version(notification.post_id)
@@ -233,6 +230,23 @@ class ApprovalBotService:
         return result
 
     # --- Вспомогательное ------------------------------------------------
+
+    def _keyboard(
+        self, token: str, dashboard_url: str, *, allow_approve: bool = True
+    ) -> dict[str, Any]:
+        first_row: list[dict[str, Any]] = []
+        if allow_approve:
+            first_row.append({"text": "✅ Одобрить", "callback_data": f"approve:{token}"})
+        first_row.append({"text": "❌ Отклонить", "callback_data": f"reject:{token}"})
+        return {
+            "inline_keyboard": [
+                first_row,
+                [
+                    {"text": "↩️ На доработку", "callback_data": f"revise:{token}"},
+                    {"text": "Открыть Dashboard", "url": dashboard_url},
+                ],
+            ]
+        }
 
     async def _answer(self, callback_id: str, text: str) -> None:
         if not callback_id or self.bot is None:

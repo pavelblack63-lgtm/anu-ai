@@ -6,6 +6,7 @@ import secrets
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.errors import AdapterError
@@ -14,7 +15,7 @@ from app.api.deps import get_telegram_bot_adapter, require_owner
 from app.api.http_errors import adapter_error_to_http
 from app.core.config import get_settings
 from app.db.session import get_session
-from app.domain.models import User
+from app.domain.models import TelegramApprovalMessage, User
 from app.schemas.telegram_bot import (
     TelegramMeOut,
     TelegramNotificationOut,
@@ -28,6 +29,7 @@ from app.services.approval_bot import (
     ApprovalBotService,
     BotNotConfigured,
 )
+from app.services.auth import get_user_roles
 from app.services.posts import PostNotFound, PostStateError
 
 router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
@@ -111,18 +113,52 @@ async def notify_post(
         )
 
     service = ApprovalBotService(session, bot)
-    try:
-        notification = await service.notify_post(
-            post_id,
-            chat_id=resolved.owner_user_id,
-            dashboard_url=resolved.dashboard_url or "",
-        )
-    except Exception as exc:
-        raise _bot_error(exc) from exc
+    notifications: list[TelegramApprovalMessage] = []
+    failures: list[Exception] = []
+    for chat_id, can_approve in await _approval_recipients(session, resolved.owner_user_id):
+        try:
+            notifications.append(
+                await service.notify_post(
+                    post_id,
+                    chat_id=chat_id,
+                    dashboard_url=resolved.dashboard_url or "",
+                    allow_approve=can_approve,
+                )
+            )
+        except Exception as exc:  # недоступный чат не должен блокировать остальных
+            failures.append(exc)
+    if not notifications and failures:
+        raise _bot_error(failures[0]) from failures[0]
 
+    if not notifications:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Нет получателей согласования: привяжите Telegram к OWNER/EDITOR",
+        )
     await session.commit()
-    await session.refresh(notification)
-    return TelegramNotificationOut.model_validate(notification)
+    # Ответ — карточка OWNER (первый получатель в списке).
+    await session.refresh(notifications[0])
+    return TelegramNotificationOut.model_validate(notifications[0])
+
+
+async def _approval_recipients(
+    session: AsyncSession, owner_telegram_id: int | None
+) -> list[tuple[int, bool]]:
+    """OWNER первым (с правом одобрения), затем редакторы (без него)."""
+    rows = await session.scalars(
+        select(User).where(User.is_active.is_(True), User.telegram_user_id.is_not(None))
+    )
+    owners: list[int] = []
+    editors: list[int] = []
+    for user in rows:
+        roles = await get_user_roles(session, user.id)
+        if "OWNER" in roles:
+            owners.append(int(user.telegram_user_id))
+        elif "EDITOR" in roles:
+            editors.append(int(user.telegram_user_id))
+    if not owners and owner_telegram_id is not None:
+        owners.append(int(owner_telegram_id))
+    return [(chat_id, True) for chat_id in owners] + [(chat_id, False) for chat_id in editors]
 
 
 @router.post(
