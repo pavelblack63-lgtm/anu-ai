@@ -41,6 +41,20 @@ class ApprovalOut(BaseModel):
     invalidated_at: datetime | None
 
 
+class PostRevisionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    post_id: uuid.UUID
+    post_version_id: uuid.UUID
+    requested_by_id: uuid.UUID | None
+    comment: str | None
+    status: str
+    created_at: datetime
+    addressed_at: datetime | None
+    addressed_version_id: uuid.UUID | None
+
+
 class PostOut(BaseModel):
     id: uuid.UUID
     channel_id: uuid.UUID
@@ -49,6 +63,10 @@ class PostOut(BaseModel):
     title: str
     status: str
     scheduled_at: datetime | None
+    revision_comment: str | None = None
+    revision_requested_at: datetime | None = None
+    revision_requested_by_id: uuid.UUID | None = None
+    revision_round: int = 0
     created_by_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -82,6 +100,12 @@ class ScheduleRequest(BaseModel):
 
 class RejectRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
+
+
+class RevisionRequest(BaseModel):
+    """Запрос на доработку: что именно исправить."""
+
+    comment: str | None = Field(default=None, max_length=2000)
 
 
 class PublishCheckOut(BaseModel):

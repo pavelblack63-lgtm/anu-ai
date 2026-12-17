@@ -6,7 +6,6 @@ import secrets
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.errors import AdapterError
@@ -28,8 +27,8 @@ from app.services.approval_bot import (
     ApprovalBotError,
     ApprovalBotService,
     BotNotConfigured,
+    approval_recipients,
 )
-from app.services.auth import get_user_roles
 from app.services.posts import PostNotFound, PostStateError
 
 router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
@@ -115,7 +114,7 @@ async def notify_post(
     service = ApprovalBotService(session, bot)
     notifications: list[TelegramApprovalMessage] = []
     failures: list[Exception] = []
-    for chat_id, can_approve in await _approval_recipients(session, resolved.owner_user_id):
+    for chat_id, can_approve in await approval_recipients(session, resolved.owner_user_id):
         try:
             notifications.append(
                 await service.notify_post(
@@ -139,26 +138,6 @@ async def notify_post(
     # Ответ — карточка OWNER (первый получатель в списке).
     await session.refresh(notifications[0])
     return TelegramNotificationOut.model_validate(notifications[0])
-
-
-async def _approval_recipients(
-    session: AsyncSession, owner_telegram_id: int | None
-) -> list[tuple[int, bool]]:
-    """OWNER первым (с правом одобрения), затем редакторы (без него)."""
-    rows = await session.scalars(
-        select(User).where(User.is_active.is_(True), User.telegram_user_id.is_not(None))
-    )
-    owners: list[int] = []
-    editors: list[int] = []
-    for user in rows:
-        roles = await get_user_roles(session, user.id)
-        if "OWNER" in roles:
-            owners.append(int(user.telegram_user_id))
-        elif "EDITOR" in roles:
-            editors.append(int(user.telegram_user_id))
-    if not owners and owner_telegram_id is not None:
-        owners.append(int(owner_telegram_id))
-    return [(chat_id, True) for chat_id in owners] + [(chat_id, False) for chat_id in editors]
 
 
 @router.post(

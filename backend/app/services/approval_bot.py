@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import html
 import secrets
 import uuid
@@ -24,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.errors import AdapterError
 from app.adapters.telegram.base import TelegramBot
-from app.domain.models import Post, PostVersion, TelegramApprovalMessage, User
+from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
 from app.services.auth import get_user_roles, write_audit
 from app.services.posts import PostError, PostNotFound, PostService
 
@@ -46,6 +47,27 @@ class BotSecurityError(ApprovalBotError):
 
 def _escape(value: str) -> str:
     return html.escape(value, quote=False)
+
+
+async def approval_recipients(
+    session: AsyncSession, owner_telegram_id: int | None
+) -> list[tuple[int, bool]]:
+    """Получатели карточек согласования: OWNER первым (с правом одобрения),
+    затем редакторы (без него)."""
+    rows = await session.scalars(
+        select(User).where(User.is_active.is_(True), User.telegram_user_id.is_not(None))
+    )
+    owners: list[int] = []
+    editors: list[int] = []
+    for user in rows:
+        roles = await get_user_roles(session, user.id)
+        if "OWNER" in roles:
+            owners.append(int(user.telegram_user_id))
+        elif "EDITOR" in roles:
+            editors.append(int(user.telegram_user_id))
+    if not owners and owner_telegram_id is not None:
+        owners.append(int(owner_telegram_id))
+    return [(chat_id, True) for chat_id in owners] + [(chat_id, False) for chat_id in editors]
 
 
 class ApprovalBotService:
@@ -190,12 +212,8 @@ class ApprovalBotService:
                 detail={"notification_id": str(notification.id)},
             )
             result_text = "✅ Публикация одобрена"
-        elif action in {"reject", "revise"}:
-            reason = (
-                "Отклонено через Telegram"
-                if action == "reject"
-                else "Возвращено на доработку через Telegram"
-            )
+        elif action == "reject":
+            reason = "Отклонено через Telegram"
             try:
                 await posts.reject(notification.post_id, user, reason)
             except PostError as exc:
@@ -204,18 +222,38 @@ class ApprovalBotService:
                 await self._answer(callback_id, "Не удалось отклонить")
                 await self._edit_result(notification, f"⚠️ {_escape(str(exc))}")
                 return {"handled": False, "reason": "state_error"}
-            notification.status = "rejected" if action == "reject" else "revised"
+            notification.status = "rejected"
             await write_audit(
                 self.session,
-                action="telegram_reject" if action == "reject" else "telegram_revise",
+                action="telegram_reject",
                 user_id=user.id,
                 entity="post",
                 entity_id=str(notification.post_id),
                 detail={"notification_id": str(notification.id), "reason": reason},
             )
-            result_text = (
-                "❌ Публикация отклонена" if action == "reject" else "↩️ Возвращено на доработку"
+            result_text = "❌ Публикация отклонена"
+        elif action == "revise":
+            # Полный цикл доработки: статус REVISION + открытый запрос PostRevision,
+            # затем бот просит комментарий (что исправить) следующим сообщением.
+            reason = "Возвращено на доработку через Telegram"
+            try:
+                await posts.request_revision(notification.post_id, user)
+            except PostError as exc:
+                notification.status = "expired"
+                await self.session.flush()
+                await self._answer(callback_id, "Не удалось вернуть на доработку")
+                await self._edit_result(notification, f"⚠️ {_escape(str(exc))}")
+                return {"handled": False, "reason": "state_error"}
+            notification.status = "revised"
+            await write_audit(
+                self.session,
+                action="telegram_revise",
+                user_id=user.id,
+                entity="post",
+                entity_id=str(notification.post_id),
+                detail={"notification_id": str(notification.id), "reason": reason},
             )
+            result_text = "↩️ Возвращено на доработку"
         else:
             await self._answer(callback_id, "Неизвестное действие")
             return {"handled": False, "reason": "unknown_action"}
@@ -226,6 +264,9 @@ class ApprovalBotService:
 
         await self._answer(callback_id, result_text)
         edit_error = await self._edit_result(notification, result_text)
+        if action == "revise":
+            # Отдельное сообщение: ждём текстовый комментарий ревьюера.
+            await self._ask_revision_comment(notification)
         result: dict[str, Any] = {
             "handled": True,
             "action": action,
@@ -235,7 +276,92 @@ class ApprovalBotService:
             result["edit_error"] = edit_error
         return result
 
+    # --- Комментарий к доработке -----------------------------------------
+
+    async def handle_text_update(
+        self,
+        update: dict[str, Any],
+        *,
+        allowed_user_ids: set[int] | None = None,
+    ) -> dict[str, Any]:
+        """Текст от участника редакции → комментарий к последнему открытому
+        запросу доработки, который он сам создал (кнопка «На доработку»).
+
+        Если у пользователя нет открытого запроса, сообщение игнорируется:
+        бот не перехватывает обычную переписку.
+        """
+        message = update.get("message")
+        if not isinstance(message, dict):
+            return {"handled": False, "reason": "no_message"}
+        text = str(message.get("text") or "").strip()
+        if not text or text.startswith("/"):
+            return {"handled": False, "reason": "not_comment"}
+
+        from_data = message.get("from") or {}
+        from_id = int(from_data.get("id") or 0)
+        if from_id not in set(allowed_user_ids or set()):
+            return {"handled": False, "reason": "not_allowed"}
+
+        user = await self.session.scalar(select(User).where(User.telegram_user_id == from_id))
+        if user is None or not user.is_active:
+            return {"handled": False, "reason": "unknown_user"}
+
+        post = await self.session.scalar(
+            select(Post)
+            .join(PostRevision, PostRevision.post_id == Post.id)
+            .where(
+                Post.status == "REVISION",
+                PostRevision.status == "open",
+                PostRevision.requested_by_id == user.id,
+            )
+            .order_by(PostRevision.created_at.desc())
+            .limit(1)
+        )
+        if post is None:
+            return {"handled": False, "reason": "no_open_revision"}
+
+        revision = await PostService(self.session).add_revision_comment(
+            post.id, text, requested_by_id=user.id
+        )
+        if revision is None:  # pragma: no cover - гонка: запрос уже закрыт
+            return {"handled": False, "reason": "no_open_revision"}
+
+        await write_audit(
+            self.session,
+            action="revision_comment",
+            user_id=user.id,
+            entity="post",
+            entity_id=str(post.id),
+            detail={"revision_id": str(revision.id)},
+        )
+        chat_id = (message.get("chat") or {}).get("id")
+        if chat_id is not None and self.bot is not None:
+            with contextlib.suppress(AdapterError):
+                await self.bot.send_message(
+                    int(chat_id),
+                    "✅ Комментарий к доработке сохранён:\n"
+                    f"{_escape(revision.comment or '')}\n\n"
+                    "Отредактируйте пост в Dashboard и отправьте на согласование заново.",
+                )
+        return {"handled": True, "action": "revision_comment", "post_id": str(post.id)}
+
     # --- Вспомогательное ------------------------------------------------
+
+    async def _ask_revision_comment(self, notification: TelegramApprovalMessage) -> None:
+        """Просит ревьюера прислать комментарий одним сообщением."""
+        if self.bot is None:
+            return
+        try:
+            await self.bot.send_message(
+                notification.chat_id,
+                "✏️ <b>Что исправить?</b>\n"
+                "Отправьте комментарий одним сообщением в этот чат — он прикрепится "
+                "к запросу на доработку. Пост уже в статусе «На доработке»: "
+                "отредактируйте его в Dashboard и отправьте на согласование заново.",
+            )
+        except AdapterError:
+            # Подсказка не критична: запрос на доработку уже создан
+            return
 
     def _keyboard(
         self, token: str, dashboard_url: str, *, allow_approve: bool = True
@@ -292,6 +418,11 @@ class ApprovalBotService:
             f"<b>{_escape(post.title or 'Без заголовка')}</b>",
             f"Версия: v{version.version_number}",
             f"Время: {scheduled}",
+        ]
+        if post.revision_round:
+            note = _escape((post.revision_comment or "").strip() or "без комментария")
+            parts.append(f"↩️ Доработка, раунд {post.revision_round}: {note}")
+        parts += [
             "",
             content or "<i>без текста</i>",
             "",

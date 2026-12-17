@@ -82,8 +82,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       # Hermes — только localhost, НЕ через общую сеть
       HERMES_BASE_URL: http://host.docker.internal:8642
+      # Промпты ролей (post_writer и др.) лежат в репозитории, а не в образе
+      PROMPTS_DIR: /app/prompts
     volumes:
       - ./data:/app/data
+      - ./prompts:/app/prompts:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -118,8 +121,10 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
       REDIS_URL: redis://redis:6379/0
       HERMES_BASE_URL: http://host.docker.internal:8642
+      PROMPTS_DIR: /app/prompts
     volumes:
       - ./data:/app/data
+      - ./prompts:/app/prompts:ro
     depends_on:
       postgres:
         condition: service_healthy

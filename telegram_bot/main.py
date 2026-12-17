@@ -67,27 +67,28 @@ async def _handle_message(
     owner_id: int,
     dashboard_url: str,
     allowed: dict[int, set[str]] | None = None,
-) -> None:
-    """Минимальный ответ на /start и /help — без бизнес-логики согласования."""
+) -> bool:
+    """Ответ на /start и /help. Возвращает True, если сообщение обработано
+    как команда (тогда текстовый комментарий к доработке не ищем)."""
     message = update.get("message")
     if not isinstance(message, dict):
-        return
+        return False
     text = str(message.get("text") or "")
     chat = message.get("chat") or {}
     chat_id = chat.get("id")
     if chat_id is None:
-        return
+        return False
     from_id = (message.get("from") or {}).get("id")
 
     if not text.startswith("/"):
-        return
+        return False
 
     allowlist = set(allowed or {})
     allowlist.add(owner_id)
     if from_id not in allowlist:
         # §6.11: посторонний не получает ни согласования, ни деталей
         await bot.send_message(chat_id, "Доступ только для участников редакции.")
-        return
+        return True
 
     if text.startswith(("/start", "/help")):
         await bot.send_message(
@@ -95,8 +96,11 @@ async def _handle_message(
             "MANU AI — бот согласования публикаций.\n\n"
             "Сюда приходят материалы на согласование с кнопками "
             "«Одобрить», «Отклонить», «На доработку».\n\n"
+            "Нажали «На доработку»? Пришлите следующим сообщением, что исправить — "
+            "комментарий прикрепится к запросу на доработку.\n\n"
             f"Dashboard: {dashboard_url}",
         )
+    return True
 
 
 async def run() -> None:
@@ -142,7 +146,9 @@ async def run() -> None:
                 if isinstance(update_id, int):
                     offset = update_id + 1
                 try:
-                    await _handle_message(bot, update, owner_id, dashboard_url, allowed)
+                    handled_command = await _handle_message(
+                        bot, update, owner_id, dashboard_url, allowed
+                    )
                     async with get_session_factory()() as session:
                         service = ApprovalBotService(session, bot)
                         result = await service.handle_update(
@@ -150,6 +156,13 @@ async def run() -> None:
                             owner_telegram_id=owner_id,
                             allowed_user_ids=set(allowed),
                         )
+                        if not result.get("handled") and not handled_command:
+                            # Текст после кнопки «На доработку» → комментарий ревьюера
+                            text_result = await service.handle_text_update(
+                                update, allowed_user_ids=set(allowed) | {owner_id}
+                            )
+                            if text_result.get("handled"):
+                                result = text_result
                         await session.commit()
                     if result.get("handled"):
                         logger.info("update %s: %s", update_id, result)

@@ -252,8 +252,13 @@ async def test_callback_revise(db_session) -> None:
     await db_session.flush()
 
     assert result["handled"] is True
-    assert post.status == "REJECTED"
+    # «На доработку» — отдельный статус, а не отклонение
+    assert post.status == "REVISION"
+    assert post.revision_round == 1
     assert notification.status == "revised"
+    assert "Что исправить" in bot.sent[-1]["text"]
+    audit = await db_session.scalar(select(AuditLog).where(AuditLog.action == "telegram_revise"))
+    assert audit is not None and audit.entity_id == str(post.id)
 
 
 async def test_callback_stale_version_not_approved(db_session) -> None:

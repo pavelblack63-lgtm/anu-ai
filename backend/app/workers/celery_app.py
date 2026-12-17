@@ -9,9 +9,24 @@
 
 from __future__ import annotations
 
-# Apply gevent monkey patching at the very beginning to ensure greenlet context for asyncpg
-import gevent.monkey
-gevent.monkey.patch_all()
+import os
+import sys
+
+def _is_celery_process() -> bool:
+    """True только для процессов Celery (worker/beat)."""
+    if os.environ.get("ENVIRONMENT", "").lower() == "test":
+        return False
+    argv = " ".join(sys.argv[:3]).lower()
+    return "celery" in os.path.basename(sys.argv[0]).lower() or "celery" in argv
+
+
+# gevent monkey-patching нужен процессам Celery (worker/beat): зелёные потоки
+# дают asyncpg свой контекст. В backend (uvicorn) и тестах патч, наоборот,
+# ломает asyncio/httpx и sync-зависимости FastAPI (threadpool) — не применяем.
+if _is_celery_process():
+    import gevent.monkey
+
+    gevent.monkey.patch_all()
 
 from celery import Celery
 from celery.schedules import crontab
@@ -27,7 +42,6 @@ celery_app = Celery("manu", broker=_BROKER, backend=_BACKEND)
 # Сброс engine при инициализации worker'а (важно для asyncpg + prefork pool)
 from celery.signals import worker_process_init
 import logging
-import sys
 
 _logger = logging.getLogger(__name__)
 _handler = logging.StreamHandler(sys.stdout)

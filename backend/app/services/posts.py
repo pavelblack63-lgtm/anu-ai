@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -21,11 +22,14 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.models import Approval, Channel, Post, PostVersion, User
+from app.domain.models import Approval, Channel, Post, PostRevision, PostVersion, User
 from app.services.auth import get_user_roles
+
+logger = logging.getLogger(__name__)
 
 DRAFT = "DRAFT"
 IN_REVIEW = "IN_REVIEW"
+REVISION = "REVISION"
 APPROVED = "APPROVED"
 SCHEDULED = "SCHEDULED"
 PUBLISHING = "PUBLISHING"
@@ -39,6 +43,7 @@ POST_STATUSES = {
     IDEA,
     DRAFT,
     IN_REVIEW,
+    REVISION,
     APPROVED,
     SCHEDULED,
     PUBLISHING,
@@ -275,8 +280,10 @@ class PostService:
         )
         self.session.add(version)
         post.title = new_title
-        # Любое редактирование возвращает в DRAFT и требует нового согласования
-        post.status = DRAFT
+        # Любое редактирование требует нового согласования. Публикация на доработке
+        # остаётся в REVISION, пока редактор не отправит её на согласование заново.
+        if post.status != REVISION:
+            post.status = DRAFT
         await self.session.flush()
         return post, version
 
@@ -284,42 +291,105 @@ class PostService:
 
     async def submit(self, post_id: uuid.UUID) -> Post:
         post = await self.get(post_id)
-        if post.status not in {DRAFT, REJECTED, IDEA}:
+        if post.status not in {DRAFT, REJECTED, IDEA, REVISION}:
             raise PostStateError(
-                f"Отправить на согласование можно из DRAFT/REJECTED, а не {post.status}"
+                f"Отправить на согласование можно из DRAFT/REJECTED/REVISION, а не {post.status}"
             )
-        if await self.current_version(post_id) is None:
+        version = await self.current_version(post_id)
+        if version is None:
             raise PostStateError("У публикации нет версии")
+        if post.status == REVISION:
+            # Доработка завершена: закрываем открытые запросы и фиксируем,
+            # какая версия их закрыла.
+            await self._close_revisions(post_id, version.id)
         post.status = IN_REVIEW
         await self.session.flush()
-        
-        # Автоматически отправляем уведомление в Telegram
-        try:
-            from app.adapters.telegram.http_bot import HttpTelegramBot
-            from app.services.app_settings import AppSettingsService
-            from app.services.approval_bot import ApprovalBotService
-            from app.db.session import get_session_factory
-            
-            resolved = await AppSettingsService(self.session).telegram()
-            if resolved.bot_token and resolved.owner_user_id:
-                bot = HttpTelegramBot(resolved.bot_token, timeout=30)
-                try:
-                    service = ApprovalBotService(self.session, bot)
-                    # Отправляем владельцу
-                    if resolved.owner_user_id:
-                        await service.notify_post(
-                            post_id,
-                            chat_id=resolved.owner_user_id,
-                            dashboard_url=resolved.dashboard_url or "",
-                            allow_approve=True,
-                        )
-                except Exception as e:
-                    # Логируем ошибку, но не прерываем процесс согласования
-                    logger.warning(f"Failed to send Telegram notification for post {post_id}: {e}")
-        except Exception as e:
-            logger.warning(f"Failed to send Telegram notification for post {post_id}: {e}")
-        
+
+        # Автоматически отправляем карточку согласования в Telegram.
+        # Ошибка Telegram не должна ломать отправку на согласование.
+        await notify_review(self.session, post_id)
         return post
+
+    async def request_revision(
+        self,
+        post_id: uuid.UUID,
+        actor: User,
+        comment: str | None = None,
+    ) -> Post:
+        """Возвращает публикацию на доработку (OWNER или EDITOR).
+
+        Согласование аннулируется, статус → REVISION, создаётся открытый
+        запрос `PostRevision` с комментарием ревьюера. Текущая версия не
+        меняется: результат доработки — новая версия (редактор или AI).
+        """
+        await self._assert_editor(actor)
+        post = await self.get(post_id)
+        if post.status != IN_REVIEW:
+            raise PostStateError(
+                f"Вернуть на доработку можно только IN_REVIEW, а не {post.status}"
+            )
+        version = await self.current_version(post_id)
+        if version is None:
+            raise PostStateError("У публикации нет версии")
+
+        note = (comment or "").strip() or None
+        await self._invalidate(
+            post_id,
+            f"Возвращено на доработку: {note}" if note else "Возвращено на доработку",
+        )
+        post.status = REVISION
+        post.revision_comment = note
+        post.revision_requested_at = datetime.now(UTC)
+        post.revision_requested_by_id = actor.id
+        post.revision_round = (post.revision_round or 0) + 1
+        self.session.add(
+            PostRevision(
+                post_id=post.id,
+                post_version_id=version.id,
+                requested_by_id=actor.id,
+                comment=note,
+                status="open",
+            )
+        )
+        await self.session.flush()
+        return post
+
+    async def open_revision(
+        self, post_id: uuid.UUID, *, requested_by_id: uuid.UUID | None = None
+    ) -> PostRevision | None:
+        stmt = select(PostRevision).where(
+            PostRevision.post_id == post_id, PostRevision.status == "open"
+        )
+        if requested_by_id is not None:
+            stmt = stmt.where(PostRevision.requested_by_id == requested_by_id)
+        stmt = stmt.order_by(PostRevision.created_at.desc()).limit(1)
+        return await self.session.scalar(stmt)
+
+    async def add_revision_comment(
+        self, post_id: uuid.UUID, comment: str, *, requested_by_id: uuid.UUID | None = None
+    ) -> PostRevision | None:
+        """Дописывает комментарий к открытому запросу доработки."""
+        text = (comment or "").strip()
+        if not text:
+            return None
+        revision = await self.open_revision(post_id, requested_by_id=requested_by_id)
+        if revision is None or revision.comment:
+            # Комментарий одноразовый: первое сообщение после «На доработку».
+            # Иначе поздние сообщения в чат перезаписали бы задачу ревьюера.
+            return None
+        revision.comment = text[:2000]
+        post = await self.get(post_id)
+        post.revision_comment = revision.comment
+        await self.session.flush()
+        return revision
+
+    async def list_revisions(self, post_id: uuid.UUID) -> list[PostRevision]:
+        rows = await self.session.execute(
+            select(PostRevision)
+            .where(PostRevision.post_id == post_id)
+            .order_by(PostRevision.created_at.desc())
+        )
+        return list(rows.scalars().all())
 
     async def approve(self, post_id: uuid.UUID, actor: User) -> Approval:
         await self._assert_owner(actor)
@@ -390,6 +460,11 @@ class PostService:
         if post.status in {PUBLISHED, PUBLISHING}:
             raise PostStateError(f"Нельзя отменить публикацию в статусе {post.status}")
         await self._invalidate(post_id, "Публикация отменена")
+        await self.session.execute(
+            update(PostRevision)
+            .where(PostRevision.post_id == post_id, PostRevision.status == "open")
+            .values(status="cancelled", addressed_at=datetime.now(UTC))
+        )
         post.status = CANCELLED
         await self.session.flush()
         return post
@@ -439,6 +514,18 @@ class PostService:
 
     # --- Внутреннее -----------------------------------------------------
 
+    async def _close_revisions(self, post_id: uuid.UUID, version_id: uuid.UUID) -> None:
+        """Закрывает открытые запросы доработки: их закрыла эта версия."""
+        await self.session.execute(
+            update(PostRevision)
+            .where(PostRevision.post_id == post_id, PostRevision.status == "open")
+            .values(
+                status="addressed",
+                addressed_at=datetime.now(UTC),
+                addressed_version_id=version_id,
+            )
+        )
+
     async def _invalidate(self, post_id: uuid.UUID, reason: str) -> None:
         await self.session.execute(
             update(Approval)
@@ -455,6 +542,43 @@ class PostService:
         if "OWNER" not in roles:
             raise ApprovalPermissionError("Согласование доступно только OWNER")
 
+    async def _assert_editor(self, actor: User) -> None:
+        roles = set(await get_user_roles(self.session, actor.id))
+        if not roles & {"OWNER", "EDITOR"}:
+            raise ApprovalPermissionError("Доработка доступна только OWNER или EDITOR")
+
+
+async def notify_review(session: AsyncSession, post_id: uuid.UUID) -> None:
+    """Отправляет карточку согласования всем получателям (OWNER/EDITOR).
+
+    Ошибки Telegram логируются и не прерывают публикацию/доработку:
+    статус поста уже изменён, карточку всегда можно отправить повторно.
+    """
+    try:
+        from app.adapters.telegram.http_bot import HttpTelegramBot
+        from app.services.app_settings import AppSettingsService
+        from app.services.approval_bot import ApprovalBotService, approval_recipients
+
+        resolved = await AppSettingsService(session).telegram()
+        if not resolved.bot_token or resolved.owner_user_id is None:
+            return
+        bot = HttpTelegramBot(resolved.bot_token, timeout=30)
+        try:
+            service = ApprovalBotService(session, bot)
+            for chat_id, can_approve in await approval_recipients(
+                session, resolved.owner_user_id
+            ):
+                await service.notify_post(
+                    post_id,
+                    chat_id=chat_id,
+                    dashboard_url=resolved.dashboard_url or "",
+                    allow_approve=can_approve,
+                )
+        finally:
+            await bot.aclose()
+    except Exception as exc:  # уведомление не должно ломать flow
+        logger.warning("Failed to send Telegram notification for post %s: %s", post_id, exc)
+
 
 def post_to_dict(post: Post) -> dict[str, Any]:
     """Безопасное представление публикации для API."""
@@ -466,6 +590,10 @@ def post_to_dict(post: Post) -> dict[str, Any]:
         "title": post.title,
         "status": post.status,
         "scheduled_at": post.scheduled_at,
+        "revision_comment": post.revision_comment,
+        "revision_requested_at": post.revision_requested_at,
+        "revision_requested_by_id": post.revision_requested_by_id,
+        "revision_round": post.revision_round,
         "created_by_id": post.created_by_id,
         "created_at": post.created_at,
         "updated_at": post.updated_at,

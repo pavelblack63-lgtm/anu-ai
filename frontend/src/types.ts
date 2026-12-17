@@ -363,11 +363,27 @@ export interface Post {
   title: string;
   status: string;
   scheduled_at: string | null;
+  revision_comment: string | null;
+  revision_requested_at: string | null;
+  revision_requested_by_id: string | null;
+  revision_round: number;
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
   current_version: PostVersion | null;
   approval: Approval | null;
+}
+
+export interface PostRevision {
+  id: string;
+  post_id: string;
+  post_version_id: string;
+  requested_by_id: string | null;
+  comment: string | null;
+  status: string;
+  created_at: string;
+  addressed_at: string | null;
+  addressed_version_id: string | null;
 }
 
 export interface PublishCheck {

@@ -661,18 +661,31 @@ class Post(Base, TimestampMixin):
     )
 
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
-    # IDEA | DRAFT | IN_REVIEW | APPROVED | SCHEDULED | PUBLISHING |
+    # IDEA | DRAFT | IN_REVIEW | REVISION | APPROVED | SCHEDULED | PUBLISHING |
     # PUBLISHED | REJECTED | FAILED | CANCELLED
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="DRAFT")
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Доработка: комментарий последнего запроса, его автор и время
+    revision_comment: Mapped[str | None] = mapped_column(Text)
+    revision_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revision_requested_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # Номер текущего раунда доработки (0 — доработок ещё не было)
+    revision_round: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
 
     versions: Mapped[list[PostVersion]] = relationship(
         back_populates="post", cascade="all, delete-orphan"
     )
     approvals: Mapped[list[Approval]] = relationship(
+        back_populates="post", cascade="all, delete-orphan"
+    )
+    revisions: Mapped[list[PostRevision]] = relationship(
         back_populates="post", cascade="all, delete-orphan"
     )
 
@@ -788,6 +801,48 @@ class TelegramApprovalMessage(Base, TimestampMixin):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# =====================================================================
+# Доработка публикаций (revision workflow)
+# =====================================================================
+
+
+class PostRevision(Base):
+    """Запрос на доработку публикации (один раунд).
+
+    open → addressed (версия доработана и отправлена на согласование)
+         → cancelled (доработка не понадобилась: отмена/отклонение).
+    """
+
+    __tablename__ = "post_revisions"
+    __table_args__ = (
+        Index("ix_post_revisions_post", "post_id"),
+        Index("ix_post_revisions_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    post_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("posts.id", ondelete="CASCADE"), nullable=False
+    )
+    post_version_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("post_versions.id", ondelete="CASCADE"), nullable=False
+    )
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    comment: Mapped[str | None] = mapped_column(Text)
+    # open | addressed | cancelled
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    addressed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    addressed_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("post_versions.id", ondelete="SET NULL")
+    )
+
+    post: Mapped[Post] = relationship(back_populates="revisions")
 
 
 # =====================================================================

@@ -72,6 +72,9 @@ Publishing Engine (Этап 9) непосредственно перед отп�
 | POST | `/api/v1/posts/{id}/cancel` | отмена (approval сбрасывается) |
 | GET | `/api/v1/posts/{id}/versions` | история версий |
 | GET | `/api/v1/posts/{id}/publish-check` | `allowed` + причина |
+| POST | `/api/v1/posts/{id}/revision` | OWNER/EDITOR: IN_REVIEW → REVISION (см. `11-REVISION-WORKFLOW.md`) |
+| POST | `/api/v1/posts/{id}/rework` | OWNER/EDITOR: AI-доработка → vN+1 → IN_REVIEW |
+| GET | `/api/v1/posts/{id}/revisions` | история запросов доработки |
 | GET | `/api/v1/calendar?date_from&date_to` | публикации по времени |
 
 Коды: 404 — не найдено; 409 — недопустимый статус/публикация заблокирована;

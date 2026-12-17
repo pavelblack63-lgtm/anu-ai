@@ -43,7 +43,7 @@ function buildGrid(month: Date): Date[] {
 
 function statusDot(status: string): string {
   if (status === "APPROVED" || status === "SCHEDULED") return "bg-emerald-500";
-  if (status === "IN_REVIEW") return "bg-amber-500";
+  if (status === "IN_REVIEW" || status === "REVISION") return "bg-amber-500";
   if (status === "REJECTED" || status === "CANCELLED") return "bg-destructive";
   return "bg-muted-foreground";
 }

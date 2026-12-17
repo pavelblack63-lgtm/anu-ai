@@ -5,8 +5,11 @@ import {
   CheckCircle2,
   FileText,
   GitCompare,
+  Pencil,
   Send,
   ShieldCheck,
+  Sparkles,
+  Undo2,
   Upload,
   XCircle,
 } from "lucide-react";
@@ -56,7 +59,7 @@ function statusVariant(status: string) {
   if (status === "APPROVED" || status === "SCHEDULED") return "success" as const;
   if (status === "REJECTED" || status === "CANCELLED" || status === "FAILED")
     return "danger" as const;
-  if (status === "IN_REVIEW") return "warning" as const;
+  if (status === "IN_REVIEW" || status === "REVISION") return "warning" as const;
   return "secondary" as const;
 }
 
@@ -64,8 +67,16 @@ export function PostsPage() {
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const isOwner = Boolean(user?.roles.includes("OWNER"));
+  const canEdit = Boolean(
+    user?.roles.some((role) => role === "OWNER" || role === "EDITOR"),
+  );
 
   const [title, setTitle] = useState("");
+  const [editing, setEditing] = useState<{
+    id: string;
+    title: string;
+    content: string;
+  } | null>(null);
   const [draft, setDraft] = useState<EditorChange | null>(null);
   const [editorKey, setEditorKey] = useState(0);
   const [scheduledAt, setScheduledAt] = useState("");
@@ -166,6 +177,55 @@ export function PostsPage() {
     onSuccess: () => onOk("Публикация отменена."),
     onError,
   });
+
+  const requestRevision = useMutation({
+    mutationFn: ({ id, comment }: { id: string; comment: string }) =>
+      apiRequest<Post>(`/posts/${id}/revision`, {
+        method: "POST",
+        body: { comment },
+      }),
+    onSuccess: () => onOk("Публикация возвращена на доработку."),
+    onError,
+  });
+
+  const rework = useMutation({
+    mutationFn: (id: string) =>
+      apiRequest<Post>(`/posts/${id}/rework`, { method: "POST" }),
+    onSuccess: () =>
+      onOk("AI создал новую версию и вернул публикацию на согласование."),
+    onError,
+  });
+
+  const saveEdit = useMutation({
+    mutationFn: (payload: { id: string; title: string; content: string }) =>
+      apiRequest<Post>(`/posts/${payload.id}`, {
+        method: "PUT",
+        body: { title: payload.title, content: payload.content },
+      }),
+    onSuccess: (post) => {
+      setEditing(null);
+      onOk(
+        post.status === "REVISION"
+          ? "Новая версия сохранена. Публикация остаётся на доработке — отправьте её на согласование."
+          : "Новая версия сохранена.",
+      );
+    },
+    onError,
+  });
+
+  const handleRevision = (id: string) => {
+    const comment = window.prompt("Что исправить? Комментарий для доработки:");
+    if (comment === null) return;
+    requestRevision.mutate({ id, comment });
+  };
+
+  const startEdit = (post: Post) => {
+    setEditing({
+      id: post.id,
+      title: post.current_version?.title ?? post.title,
+      content: post.current_version?.content ?? "",
+    });
+  };
 
   const check = useMutation({
     mutationFn: (id: string) =>
@@ -285,6 +345,54 @@ export function PostsPage() {
         </CardContent>
       </Card>
 
+      {editing ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Редактировать публикацию</CardTitle>
+            <CardDescription>
+              Сохранение создаст новую неизменяемую версию и сбросит согласование.
+              Для публикации на доработке статус REVISION сохраняется до повторной
+              отправки на согласование.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="edit-title">Заголовок</Label>
+              <Input
+                id="edit-title"
+                value={editing.title}
+                onChange={(event) =>
+                  setEditing({ ...editing, title: event.target.value })
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="edit-content">Текст</Label>
+              <textarea
+                id="edit-content"
+                rows={10}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                value={editing.content}
+                onChange={(event) =>
+                  setEditing({ ...editing, content: event.target.value })
+                }
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                disabled={saveEdit.isPending || !editing.content.trim()}
+                onClick={() => saveEdit.mutate(editing)}
+              >
+                Сохранить новую версию
+              </Button>
+              <Button variant="ghost" onClick={() => setEditing(null)}>
+                Отмена
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
       <Card>
         <CardContent className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -297,6 +405,7 @@ export function PostsPage() {
               {[
                 "DRAFT",
                 "IN_REVIEW",
+                "REVISION",
                 "APPROVED",
                 "SCHEDULED",
                 "REJECTED",
@@ -354,6 +463,11 @@ export function PostsPage() {
                         <Badge variant={statusVariant(post.status)}>
                           {post.status}
                         </Badge>
+                        {post.status === "REVISION" && post.revision_comment ? (
+                          <p className="mt-1 max-w-[16rem] text-xs text-amber-700 dark:text-amber-400">
+                            ↩️ {post.revision_comment}
+                          </p>
+                        ) : null}
                       </TableCell>
                       <TableCell className="text-sm">
                         v{post.current_version?.version_number ?? "—"}
@@ -363,13 +477,44 @@ export function PostsPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
-                          {["DRAFT", "REJECTED"].includes(post.status) ? (
+                          {["DRAFT", "REJECTED", "REVISION"].includes(post.status) ? (
                             <Button
                               size="sm"
                               variant="outline"
                               onClick={() => submit.mutate(post.id)}
                             >
                               <Send className="h-3.5 w-3.5" /> На согласование
+                            </Button>
+                          ) : null}
+                          {canEdit &&
+                          !["PUBLISHED", "PUBLISHING", "CANCELLED"].includes(
+                            post.status,
+                          ) ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => startEdit(post)}
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> Редактировать
+                            </Button>
+                          ) : null}
+                          {post.status === "REVISION" && canEdit ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => rework.mutate(post.id)}
+                              disabled={rework.isPending}
+                            >
+                              <Sparkles className="h-3.5 w-3.5" /> Доработать с AI
+                            </Button>
+                          ) : null}
+                          {post.status === "IN_REVIEW" && canEdit ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleRevision(post.id)}
+                            >
+                              <Undo2 className="h-3.5 w-3.5" /> На доработку
                             </Button>
                           ) : null}
                           {["APPROVED", "SCHEDULED"].includes(post.status) &&

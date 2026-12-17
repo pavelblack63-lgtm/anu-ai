@@ -8,17 +8,22 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_auth, require_owner
+from app.adapters.errors import AdapterError
+from app.agents.orchestrator import Orchestrator
+from app.api.deps import get_orchestrator, require_auth, require_editor, require_owner
+from app.api.http_errors import adapter_error_to_http
 from app.db.session import get_session
 from app.domain.models import Post, User
 from app.schemas.posts import (
     ApprovalOut,
     PostCreate,
     PostOut,
+    PostRevisionOut,
     PostUpdate,
     PostVersionOut,
     PublishCheckOut,
     RejectRequest,
+    RevisionRequest,
     ScheduleRequest,
 )
 from app.services.auth import write_audit
@@ -30,6 +35,7 @@ from app.services.posts import (
     PublishBlocked,
     post_to_dict,
 )
+from app.services.revisions import RevisionReworkService
 
 router = APIRouter(prefix="/posts", tags=["posts"])
 
@@ -197,6 +203,81 @@ async def reject_post(
     await session.commit()
     await session.refresh(post)
     return await _build_out(session, service, post)
+
+
+@router.post(
+    "/{post_id}/revision",
+    response_model=PostOut,
+    summary="Вернуть на доработку (OWNER/EDITOR)",
+)
+async def request_revision(
+    post_id: uuid.UUID,
+    payload: RevisionRequest | None = None,
+    actor: User = Depends(require_editor),
+    session: AsyncSession = Depends(get_session),
+) -> PostOut:
+    """IN_REVIEW → REVISION: согласование аннулируется, создаётся запрос
+    на доработку с комментарием. Доработка — новая версия и повторный submit."""
+    service = PostService(session)
+    comment = payload.comment if payload else None
+    try:
+        post = await service.request_revision(post_id, actor, comment)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await write_audit(
+        session,
+        action="post_revision_requested",
+        user_id=actor.id,
+        entity="post",
+        entity_id=str(post_id),
+        detail={"comment": comment, "round": post.revision_round},
+    )
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.post(
+    "/{post_id}/rework",
+    response_model=PostOut,
+    summary="Доработать с AI (OWNER/EDITOR)",
+)
+async def rework_post(
+    post_id: uuid.UUID,
+    actor: User = Depends(require_editor),
+    orchestrator: Orchestrator = Depends(get_orchestrator),
+    session: AsyncSession = Depends(get_session),
+) -> PostOut:
+    """AI переписывает текущую версию по комментарию ревьюера: создаётся
+    версия vN+1, публикация возвращается в IN_REVIEW и уведомляет ревьюеров."""
+    service = PostService(session)
+    try:
+        post, _, _meta = await RevisionReworkService(session, orchestrator).rework(
+            post_id, actor
+        )
+    except (PostNotFound, PostStateError, ApprovalPermissionError, PublishBlocked) as exc:
+        raise _http_error(exc) from exc
+    except AdapterError as exc:
+        raise adapter_error_to_http(exc) from exc
+    await session.commit()
+    await session.refresh(post)
+    return await _build_out(session, service, post)
+
+
+@router.get(
+    "/{post_id}/revisions",
+    response_model=list[PostRevisionOut],
+    summary="История доработок",
+)
+async def list_revisions(
+    post_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+) -> list:
+    service = PostService(session)
+    try:
+        await service.get(post_id)
+    except PostNotFound as exc:
+        raise _http_error(exc) from exc
+    return await service.list_revisions(post_id)
 
 
 @router.post("/{post_id}/schedule", response_model=PostOut, summary="Задать время")
