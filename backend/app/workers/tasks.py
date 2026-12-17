@@ -12,6 +12,7 @@ approval, content hash и идемпотентности остаётся вну
 from __future__ import annotations
 
 import asyncio
+import greenlet
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -22,6 +23,22 @@ from app.core.config import get_settings
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+
+
+def run_async(coro):
+    """Run async coroutine properly handling event loop context."""
+    try:
+        loop = asyncio.get_running_loop()
+        # We're in an event loop, run in a separate thread
+        import concurrent.futures
+        def run_coro():
+            return asyncio.run(coro)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(run_coro)
+            return future.result(timeout=300)
+    except RuntimeError:
+        # No running event loop, safe to use asyncio.run()
+        return asyncio.run(coro)
 
 
 @celery_app.task(name="app.workers.tasks.ping")
@@ -37,25 +54,38 @@ def publish_due_posts() -> dict[str, Any]:
     Возвращает отчёт: сколько найдено, что опубликовано, что упало и почему.
     Ошибка по одному посту не останавливает обработку остальных.
     """
-    return asyncio.run(_publish_due_posts())
+    return run_async(_publish_due_posts())
 
 
 async def _publish_due_posts() -> dict[str, Any]:
     # Импорты внутри функции: celery импортирует модуль до инициализации
     # окружения, а сервисы тянут настройки и БД.
     from app.adapters.storage.local import LocalStorageAdapter
-    from app.adapters.telegram.publisher import TelegramPublisher
-    from app.api.deps import get_storage_adapter, get_telegram_publisher
+    from app.adapters.telegram.http_publisher import HttpTelegramPublisher
+    from app.api.deps import get_media_root
+    from app.core.config import get_settings
     from app.db.session import dispose_engine, get_session_factory
     from app.domain.models import Post
+    from app.services.app_settings import AppSettingsService
     from app.services.publishing import PublishingService
 
     settings = get_settings()
     now = datetime.now(UTC)
     report: dict[str, Any] = {"due": 0, "published": [], "failed": {}}
 
-    publisher: TelegramPublisher | None = get_telegram_publisher()
-    storage: LocalStorageAdapter = get_storage_adapter()
+    # Создаём storage вручную (вне FastAPI DI)
+    allowed = {item.strip() for item in settings.media_allowed_mime.split(",")}
+    storage = LocalStorageAdapter(
+        get_media_root(),
+        max_bytes=settings.media_max_file_bytes,
+        allowed_mime=allowed,
+    )
+
+    factory = get_session_factory()
+    async with factory() as session:
+        from app.services.app_settings import AppSettingsService
+        resolved = await AppSettingsService(session).publishing()
+        publisher = HttpTelegramPublisher(resolved.token) if resolved.token and resolved.channel else None
 
     try:
         factory = get_session_factory()
@@ -92,6 +122,7 @@ async def _publish_due_posts() -> dict[str, Any]:
                 else:
                     report["published"].append({"post_id": str(post.id), "job": job.status})
     finally:
-        await dispose_engine()
+        # Don't dispose engine here - let the worker manage the engine lifecycle
+        pass
 
     return report

@@ -21,10 +21,12 @@ def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
+        # Disable pool_pre_ping for asyncpg to avoid greenlet issues in prefork workers
+        # pool_pre_ping uses async ping which requires greenlet context
         _engine = create_async_engine(
             settings.database_url,
             echo=settings.debug,
-            pool_pre_ping=True,
+            pool_pre_ping=False,
             pool_size=5,
             max_overflow=10,
         )

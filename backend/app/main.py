@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from app import __version__
 from app.api.deps import close_adapters, require_auth
 from app.api.routes import (
+    hourly_posts,
     agents,
     analysis,
     analytics,
@@ -129,6 +130,7 @@ def create_app() -> FastAPI:
     app.include_router(publishing.router, prefix="/api/v1", dependencies=protected)
     app.include_router(research.router, prefix="/api/v1", dependencies=protected)
     app.include_router(models.router, prefix="/api/v1", dependencies=protected)
+    app.include_router(hourly_posts.router, prefix="/api/v1", dependencies=protected)
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(audit.router, prefix="/api/v1")
 

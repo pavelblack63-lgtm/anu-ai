@@ -292,6 +292,33 @@ class PostService:
             raise PostStateError("У публикации нет версии")
         post.status = IN_REVIEW
         await self.session.flush()
+        
+        # Автоматически отправляем уведомление в Telegram
+        try:
+            from app.adapters.telegram.http_bot import HttpTelegramBot
+            from app.services.app_settings import AppSettingsService
+            from app.services.approval_bot import ApprovalBotService
+            from app.db.session import get_session_factory
+            
+            resolved = await AppSettingsService(self.session).telegram()
+            if resolved.bot_token and resolved.owner_user_id:
+                bot = HttpTelegramBot(resolved.bot_token, timeout=30)
+                try:
+                    service = ApprovalBotService(self.session, bot)
+                    # Отправляем владельцу
+                    if resolved.owner_user_id:
+                        await service.notify_post(
+                            post_id,
+                            chat_id=resolved.owner_user_id,
+                            dashboard_url=resolved.dashboard_url or "",
+                            allow_approve=True,
+                        )
+                except Exception as e:
+                    # Логируем ошибку, но не прерываем процесс согласования
+                    logger.warning(f"Failed to send Telegram notification for post {post_id}: {e}")
+        except Exception as e:
+            logger.warning(f"Failed to send Telegram notification for post {post_id}: {e}")
+        
         return post
 
     async def approve(self, post_id: uuid.UUID, actor: User) -> Approval:

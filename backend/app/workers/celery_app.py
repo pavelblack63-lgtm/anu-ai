@@ -9,7 +9,12 @@
 
 from __future__ import annotations
 
+# Apply gevent monkey patching at the very beginning to ensure greenlet context for asyncpg
+import gevent.monkey
+gevent.monkey.patch_all()
+
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core.config import get_settings
 
@@ -18,6 +23,49 @@ _BROKER = _settings.celery_broker_url or _settings.redis_url
 _BACKEND = _settings.celery_result_backend or _settings.redis_url
 
 celery_app = Celery("manu", broker=_BROKER, backend=_BACKEND)
+
+# Сброс engine при инициализации worker'а (важно для asyncpg + prefork pool)
+from celery.signals import worker_process_init
+import logging
+import sys
+
+_logger = logging.getLogger(__name__)
+_handler = logging.StreamHandler(sys.stdout)
+_handler.setLevel(logging.INFO)
+_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+_handler.setFormatter(_formatter)
+_logger.addHandler(_handler)
+_logger.setLevel(logging.INFO)
+_logger.propagate = True
+
+# Register signal handler immediately at module level
+print("REGISTERING worker_process_init SIGNAL HANDLER", flush=True)
+_logger.info("REGISTERING worker_process_init SIGNAL HANDLER")
+
+@worker_process_init.connect
+def _reset_engine_on_worker_init(**kwargs):
+    print("WORKER_PROCESS_INIT SIGNAL RECEIVED", flush=True)
+    _logger.info("worker_process_init signal received, resetting engine")
+    import app.db.session as _session
+    # Properly dispose old engine to close parent's connections
+    if _session._engine is not None:
+        print("Disposing old engine", flush=True)
+        _logger.info("Disposing old engine")
+        # Use sync engine disposal to avoid greenlet issues
+        _session._engine.sync_engine.dispose()
+    _session._engine = None
+    _session._session_factory = None
+    print("Engine reset complete", flush=True)
+
+# Register signal handler immediately
+print("REGISTERED worker_process_init SIGNAL HANDLER", flush=True)
+_logger.info("REGISTERED worker_process_init SIGNAL HANDLER")
+
+# Автоматический поиск задач без импорта на уровне модуля
+celery_app.autodiscover_tasks([
+    "app.workers.tasks",
+    "app.workers.hourly_tasks",
+])
 
 celery_app.conf.update(
     task_serializer="json",
@@ -29,8 +77,7 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
-    # Экспорт задач: worker должен импортировать модуль до autodiscover.
-    imports=("app.workers.tasks",),
+    worker_pool="gevent",
     beat_schedule={
         # Свип запланированных публикаций (§6.12): публикует только те посты,
         # у которых approval актуален — проверка выполняется внутри
@@ -39,5 +86,8 @@ celery_app.conf.update(
             "task": "app.workers.tasks.publish_due_posts",
             "schedule": float(_settings.publish_sweep_interval),
         },
+        # Генерация контента вынесена на Hermes (cron-джоб в профиле manu,
+        # helper manu_push_post.py) — Celery-задача generate-hourly-posts отключена.
     },
 )
+
