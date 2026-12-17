@@ -107,3 +107,18 @@ OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба 
   inline-кнопку с HTTP 400.
 - Для callback-кнопок бот ищет пользователя по `users.telegram_user_id`; без привязки — «Пользователь
   не найден».
+- `gevent.monkey.patch_all()` в `app/workers/celery_app.py` применяется только процессам Celery
+  (runner содержит `celery`): в uvicorn/тестах он вешал sync-зависимости FastAPI (threadpool) — как
+  следствие, `POST /posts/{id}/rework` никогда не отвечал.
+- LLM-провайдер настраивается в БД (Настройки → Модели; `POST /api/v1/models`, provider `custom`
+  с `base_url`). Настроены DeepSeek: `https://api.deepseek.com/v1`, `deepseek-v4-pro` для
+  `text`/`fact_check`, `deepseek-flash` для `primary`/`classification`/`research`; `embeddings`
+  и `vision` — none. Ключ хранится зашифрованным (`SECRET_KEY`), наружу отдаётся только хвост.
+
+## Доработка публикаций (revision workflow)
+
+- Alembic head `a7c4e2d91f30`: статус `REVISION`, таблица `post_revisions`, поля `posts.revision_*`.
+- Цикл: IN_REVIEW → «На доработку» (OWNER/EDITOR) → REVISION + бот просит комментарий текстом →
+  правка (`PUT /posts/{id}`) и/или AI (`POST /posts/{id}/rework`) → `submit` → IN_REVIEW,
+  запрос закрывается как `addressed`. Детали — `docs/11-REVISION-WORKFLOW.md`, тесты —
+  `tests/test_revision_flow.py`.
