@@ -111,9 +111,15 @@ OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба 
   (runner содержит `celery`): в uvicorn/тестах он вешал sync-зависимости FastAPI (threadpool) — как
   следствие, `POST /posts/{id}/rework` никогда не отвечал.
 - LLM-провайдер настраивается в БД (Настройки → Модели; `POST /api/v1/models`, provider `custom`
-  с `base_url`). Настроены DeepSeek: `https://api.deepseek.com/v1`, `deepseek-v4-pro` для
-  `text`/`fact_check`, `deepseek-flash` для `primary`/`classification`/`research`; `embeddings`
+  с `base_url`). Настроены DeepSeek (`https://api.deepseek.com/v1`, модель `deepseek-flash` для всех
+  пяти назначений: `text`, `fact_check`, `primary`, `classification`, `research`); `embeddings`
   и `vision` — none. Ключ хранится зашифрованным (`SECRET_KEY`), наружу отдаётся только хвост.
+- `deepseek-flash`/`deepseek-v4-pro` — reasoning-модели: без отключения thinking размышление
+  съедает `max_tokens` и `content` приходит пустым (`finish_reason=length`). В `.env` задано
+  `LLM_EXTRA_BODY={"thinking":{"type":"disabled"}}`, адаптер добавляет это в тело `/chat/completions`
+  (см. `llm_extra_body` в `core/config.py`). С ним доработка ~1 с вместо ~3–6 с, фальшивых примеров
+  и обрывов нет. Ограничения длины («сократи на треть») flash соблюдает приблизительно (~10–15%),
+  «заголовок не меняй» и «вопрос в конце» — точно.
 
 ## Доработка публикаций (revision workflow)
 

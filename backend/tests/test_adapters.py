@@ -189,6 +189,40 @@ async def test_llm_chat_and_embed() -> None:
     await client.aclose()
 
 
+async def test_llm_extra_body_merged_into_request() -> None:
+    calls: list[httpx.Request] = []
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(_llm_handler(calls)),
+        base_url="http://llm",
+    )
+    adapter = OpenAICompatibleAdapter(
+        "http://llm",
+        "key",
+        text_model="test-model",
+        client=client,
+        extra_body={"thinking": {"type": "disabled"}},
+    )
+    await adapter.chat([{"role": "user", "content": "hi"}], response_format="json")
+    body = json.loads(next(c for c in calls if c.url.path == "/chat/completions").content)
+    assert body["thinking"] == {"type": "disabled"}
+    assert body["response_format"] == {"type": "json_object"}
+    await client.aclose()
+
+
+async def test_llm_empty_content_on_length_has_clear_error() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return _json_response(
+            {"choices": [{"message": {"content": ""}, "finish_reason": "length"}]}
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://llm")
+    adapter = OpenAICompatibleAdapter("http://llm", "k", text_model="m", client=client)
+    with pytest.raises(AdapterResponseError) as exc_info:
+        await adapter.chat([{"role": "user", "content": "x"}])
+    assert "max_tokens" in str(exc_info.value)
+    await client.aclose()
+
+
 async def test_llm_requires_key_and_handles_errors() -> None:
     with pytest.raises(AdapterUnavailable):
         OpenAICompatibleAdapter("http://llm", "")

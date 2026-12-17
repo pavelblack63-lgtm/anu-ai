@@ -4,6 +4,7 @@
 """
 
 from functools import lru_cache
+from typing import Any
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -73,6 +74,9 @@ class Settings(BaseSettings):
     llm_timeout_seconds: int = 60
     llm_max_tokens: int = 2000
     llm_temperature: float = 0.7
+    # JSON-объект с доп. полями тела /chat/completions (например,
+    # {"thinking": {"type": "disabled"}} для reasoning-моделей DeepSeek).
+    llm_extra_body: dict[str, Any] = {}
 
     # --- Модели по назначениям (§10) ---
     # Значения из .env действуют как значение по умолчанию, пока в БД

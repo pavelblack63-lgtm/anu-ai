@@ -34,6 +34,7 @@ class OpenAICompatibleAdapter:
         embedding_model: str = "",
         timeout: float = 60.0,
         client: httpx.AsyncClient | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> None:
         if not base_url:
             raise AdapterUnavailable("LLM не настроен: пустой base_url")
@@ -45,6 +46,10 @@ class OpenAICompatibleAdapter:
         self.text_model = text_model
         self.embedding_model = embedding_model
         self.timeout = timeout
+        # Дополнительные поля тела запроса от провайдера (например,
+        # DeepSeek: {"thinking": {"type": "disabled"}} — иначе reasoning
+        # съедает max_tokens и content приходит пустым).
+        self.extra_body: dict[str, Any] = dict(extra_body or {})
 
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
@@ -108,6 +113,8 @@ class OpenAICompatibleAdapter:
         }
         if response_format == "json":
             body["response_format"] = {"type": "json_object"}
+        if self.extra_body:
+            body.update(self.extra_body)
 
         response = await self._request("POST", "/chat/completions", json=body)
         if response.status_code != 200:
@@ -119,6 +126,12 @@ class OpenAICompatibleAdapter:
         except (KeyError, IndexError, TypeError) as exc:
             raise AdapterResponseError("chat/completions: неожиданная структура ответа") from exc
         if not isinstance(content, str) or not content.strip():
+            finish = data["choices"][0].get("finish_reason")
+            if finish == "length":
+                raise AdapterResponseError(
+                    "chat/completions: ответ обрезан по max_tokens (finish_reason=length); "
+                    "если модель reasoning — отключите thinking или увеличьте лимит"
+                )
             raise AdapterResponseError("chat/completions: пустой ответ модели")
 
         usage_raw = data.get("usage") or {}

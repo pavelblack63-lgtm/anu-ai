@@ -82,6 +82,7 @@ def get_llm_adapter() -> OpenAICompatibleAdapter | None:
         text_model=text_model,
         embedding_model=embedding_model,
         timeout=settings.llm_timeout_seconds,
+        extra_body=settings.llm_extra_body,
     )
     # Журнал вызовов и расчёт затрат (§10): назначение уточняется по конфигу модели
     return RecordingLLMAdapter(inner, purpose="unspecified")
@@ -262,6 +263,7 @@ async def get_llm_adapter_current(
             else (text_config.model if text_config else primary.model)
         ),
         timeout=primary.timeout_seconds,
+        extra_body=get_settings().llm_extra_body,
     )
     return RecordingLLMAdapter(inner, purpose=primary.purpose)
 
