@@ -81,9 +81,12 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
       REDIS_URL: redis://redis:6379/0
       # Hermes — только localhost, НЕ через общую сеть
-      HERMES_BASE_URL: http://host.docker.internal:8642
+      HERMES_BASE_URL: http://host.docker.internal:8642/p/manu
       # Промпты ролей (post_writer и др.) лежат в репозитории, а не в образе
       PROMPTS_DIR: /app/prompts
+    # host.docker.internal -> IP хоста (docker0), на котором слушает Hermes API server
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/app/data
       - ./prompts:/app/prompts:ro
@@ -120,8 +123,11 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
       REDIS_URL: redis://redis:6379/0
-      HERMES_BASE_URL: http://host.docker.internal:8642
+      HERMES_BASE_URL: http://host.docker.internal:8642/p/manu
       PROMPTS_DIR: /app/prompts
+    # host.docker.internal -> IP хоста (docker0), на котором слушает Hermes API server
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/app/data
       - ./prompts:/app/prompts:ro

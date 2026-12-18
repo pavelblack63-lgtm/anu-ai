@@ -18,6 +18,10 @@ class AdapterTimeout(AdapterError):
     """Превышен таймаут вызова."""
 
 
+class AdapterAuthError(AdapterError):
+    """Провайдер отклонил авторизацию (HTTP 401/403)."""
+
+
 class AdapterResponseError(AdapterError):
     """Провайдер вернул некорректный ответ."""
 

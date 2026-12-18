@@ -83,7 +83,8 @@ MANU **не** является альтернативой Hermes. MANU **не** 
 
 ### 3.1 Протокол
 
-**HTTP + SSE** (Hermes API server), bind `127.0.0.1:8642`, авторизация `Bearer API_SERVER_KEY`.
+**HTTP + SSE** (Hermes API server), bind `172.17.0.1:8642` (docker0 хоста; вне Docker-схемы — `127.0.0.1:8642`),
+маршрут профиля `manu` — `/p/manu/v1/...`, авторизация `Bearer API_SERVER_KEY`.
 
 Выбор обоснован ADR-002. Не предполагается никакой другой интерфейс — только задокументированный.
 

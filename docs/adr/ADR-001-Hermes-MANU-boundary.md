@@ -63,7 +63,8 @@ Hermes разворачивается с отдельным профилем `ma
 ### 4. Доступ к Hermes — только через адаптер
 
 ```
-MANU Backend ──HTTP 127.0.0.1:8642──► Hermes API server
+MANU Backend ──HTTP 172.17.0.1:8642──► Hermes API server
+   (из Docker-сети MANU: host.docker.internal:8642/p/manu)
                 Bearer API_SERVER_KEY
                 Idempotency-Key
 ```

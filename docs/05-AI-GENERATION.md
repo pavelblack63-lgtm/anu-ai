@@ -147,8 +147,9 @@ LLM_API_KEY=...
 LLM_MODEL_TEXT=gpt-4o-mini
 LLM_MODEL_EMBEDDING=text-embedding-3-small
 
-# Hermes (когда развёрнут на VPS)
-HERMES_BASE_URL=http://127.0.0.1:8642
+# Hermes API server на хосте: host.docker.internal -> 172.17.0.1 (docker0),
+# маршрут профиля manu в multiplex-слушателе Hermes
+HERMES_BASE_URL=http://host.docker.internal:8642/p/manu
 HERMES_API_KEY=...
 HERMES_ENABLED=true
 ```

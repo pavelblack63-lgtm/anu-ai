@@ -201,7 +201,7 @@ class Orchestrator:
         # Дождаться завершения, если Hermes вернул асинхронную задачу
         deadline_attempts = max(int(timeout / max(self.poll_interval, 0.1)), 1)
         attempts = 0
-        while run.status not in ("completed", "failed", "cancelled"):
+        while run.status not in ("completed", "failed", "cancelled", "interrupted"):
             attempts += 1
             if attempts > deadline_attempts:
                 await self.hermes.cancel_task(run.run_id)

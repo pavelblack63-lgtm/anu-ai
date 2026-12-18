@@ -170,41 +170,70 @@ API_SERVER_KEY=<сгенерировать, 32+ симв>
 
 ## 4. Включение API server
 
-### 4.1 Настройка
+### 4.1 Настройка (фактическая схема: Hermes на хосте, MANU — в Docker Compose)
+
+API server — платформенный адаптер шлюза Hermes (общий multiplex-слушатель),
+поэтому общесистемные настройки лежат в `~/.hermes/.env`:
 
 ```bash
-# ~/.hermes/profiles/manu/.env
+# ~/.hermes/.env — gateway-level (общий multiplex-слушатель)
 API_SERVER_ENABLED=true
-API_SERVER_HOST=127.0.0.1
+API_SERVER_HOST=172.17.0.1     # docker0 хоста: доступен ТОЛЬКО из Docker-сетей хоста
 API_SERVER_PORT=8642
 API_SERVER_KEY=<bearer-токен>
+
+# ~/.hermes/profiles/manu/.env — ключ профиля для маршрута /p/manu/...
+API_SERVER_KEY=<тот же bearer-токен>
 ```
 
-### 4.2 Запуск
+MANU обращается к профилю `manu` через префикс multiplex-маршрута:
 
 ```bash
-hermes gateway
-# Ожидаемый лог:
-# [API Server] API server listening on http://127.0.0.1:8642
+# /opt/anu-ai/.env
+HERMES_BASE_URL=http://host.docker.internal:8642/p/manu
+HERMES_API_KEY=<тот же bearer-токен>
+```
+
+`host.docker.internal` резолвится в `172.17.0.1` через
+`extra_hosts: ["host.docker.internal:host-gateway"]` у сервисов `backend` и `worker`
+в `docker-compose.yml`.
+
+> - Hermes и MANU на одном хосте без Docker → `HERMES_BASE_URL=http://127.0.0.1:8642/p/manu`,
+>   `API_SERVER_HOST=127.0.0.1`.
+> - Наружу (в интернет) порт 8642 не публикуется: в `docker-compose.yml` у сервисов
+>   MANU нет `ports:` для 8642, а `infra/docker/docker-compose.hermes.yml` публикует
+>   порт только на `172.17.0.1:8642:8642` (docker0 хоста).
+
+### 4.2 Запуск / перезапуск
+
+После изменения `API_SERVER_*` нужен перезапуск шлюза Hermes из отдельного shell:
+
+```bash
+hermes gateway restart
+```
+
+Ожидаемый лог:
+
+```
+[Api_Server] API server listening on http://172.17.0.1:8642 (model: hermes-agent)
 ```
 
 ### 4.3 Проверка работоспособности
 
 ```bash
-# Health
-curl -s http://127.0.0.1:8642/health
-# → {"status":"ok"}
+# Health (без авторизации)
+curl -s http://172.17.0.1:8642/health
+# → {"status": "ok", "platform": "hermes-agent", "version": "0.23.5"}
 
-# Детальный health (нужен Bearer)
-curl -s -H "Authorization: Bearer $API_SERVER_KEY" \
-     http://127.0.0.1:8642/health/detailed
+# Возможности — machine-readable (маршрут профиля manu)
+curl -s -H "Authorization: Bearer ***" \
+     http://172.17.0.1:8642/p/manu/v1/capabilities
 
-# Возможности — machine-readable
-curl -s -H "Authorization: Bearer $API_SERVER_KEY" \
-     http://127.0.0.1:8642/v1/capabilities
+# Из контейнера MANU (как ходят backend/worker)
+docker exec manu-backend sh -c 'curl -s http://host.docker.internal:8642/health'
 ```
 
-**`/v1/capabilities` — источник истины** о поддерживаемых функциях текущей версии. `HermesAdapter` читает его при старте и адаптируется.
+**`/v1/capabilities` — источник истины** о поддерживаемых функциях текущей версии.
 
 ---
 
@@ -263,6 +292,8 @@ run_id = resp.json()["run_id"]
 | --- | --- | --- |
 | Нет ответа / connection refused | `HermesUnavailable` | fallback (ADR-006) |
 | Превышен `timeout_seconds` | `HermesTimeout` | `cancel_task()` + fallback/отказ |
+| HTTP 401/403 (неверный API_SERVER_KEY) | `AdapterAuthError` | статус health `unauthorized`, fallback |
+| Невалидный JSON / не тот контракт | `AdapterResponseError` | статус health `protocol_error` |
 | Ожидающий approval | `HermesApprovalRequired` | `POST /v1/runs/{id}/approval` из UI |
 | Задача failed | `HermesTaskFailed` | audit_logs, статус FAILED |
 
