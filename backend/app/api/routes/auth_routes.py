@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.api.rate_limit import rate_limit_login
+from app.core import token_revocation
 from app.core.config import get_settings
-from app.core.security import SecurityConfigError, create_access_token
+from app.core.security import (
+    SecurityConfigError,
+    TokenError,
+    create_access_token,
+    decode_access_token_claims,
+)
 from app.db.session import get_session
 from app.domain.models import User
 from app.schemas.auth import LoginRequest, TokenOut, UserOut
@@ -103,6 +111,20 @@ async def logout(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> None:
-    """JWT не отзывается (stateless); клиент удаляет токен. Пишем аудит."""
+    """Выход: отзываем текущий токен (jti в denylist до exp) и пишем аудит."""
+    settings = get_settings()
+    header = request.headers.get("authorization", "")
+    raw_token = header.split(" ", 1)[1].strip() if header.lower().startswith("bearer ") else ""
+    if raw_token and settings.jwt_secret:
+        try:
+            claims = decode_access_token_claims(
+                raw_token, secret=settings.jwt_secret, algorithm=settings.jwt_algorithm
+            )
+        except (TokenError, SecurityConfigError):
+            claims = None
+        if claims is not None and claims.jti:
+            ttl = int((claims.expires_at - datetime.now(UTC)).total_seconds())
+            await token_revocation.get_token_revocation().revoke(claims.jti, ttl)
+
     await write_audit(session, action="logout", user_id=user.id, ip=_client_ip(request))
     await session.commit()

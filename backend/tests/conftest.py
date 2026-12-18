@@ -170,6 +170,16 @@ async def _engine_cleanup() -> AsyncIterator[None]:
     await dispose_engine()
 
 
+@pytest.fixture(autouse=True)
+def _isolate_token_revocation(monkeypatch):
+    """Denylist отозванных jti — в памяти процесса, без реального Redis."""
+    from app.core import token_revocation
+
+    store = token_revocation.TokenRevocationStore("")
+    monkeypatch.setattr(token_revocation, "get_token_revocation", lambda: store)
+    yield store
+
+
 @pytest.fixture
 async def db_session() -> AsyncIterator:
     """Сессия SQLAlchemy на время одного теста."""

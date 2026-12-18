@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -55,9 +56,41 @@ def create_access_token(
         "sub": str(user_id),
         "iat": int(now.timestamp()),
         "exp": int(expires.timestamp()),
+        # jti — идентификатор конкретного токена для отзыва при logout
+        "jti": uuid.uuid4().hex,
     }
     token = jwt.encode(payload, secret, algorithm=algorithm)
     return token, int((expires - now).total_seconds())
+
+
+@dataclass(frozen=True)
+class TokenClaims:
+    """Разобранные claims access-токена."""
+
+    user_id: uuid.UUID
+    jti: str | None
+    expires_at: datetime
+
+
+def decode_access_token_claims(
+    token: str,
+    *,
+    secret: str,
+    algorithm: str = "HS256",
+) -> TokenClaims:
+    """Проверяет JWT и возвращает user_id, jti и срок действия."""
+    if not secret:
+        raise SecurityConfigError("JWT_SECRET не настроен")
+    try:
+        payload = jwt.decode(token, secret, algorithms=[algorithm])
+        user_id = uuid.UUID(str(payload["sub"]))
+        expires_ts = int(payload["exp"])
+        expires_at = datetime.fromtimestamp(expires_ts, tz=UTC)
+        jti_raw = payload.get("jti")
+        jti = str(jti_raw) if jti_raw else None
+    except (jwt.InvalidTokenError, KeyError, ValueError, TypeError) as exc:
+        raise TokenError("Недействительный токен") from exc
+    return TokenClaims(user_id=user_id, jti=jti, expires_at=expires_at)
 
 
 def decode_access_token(
@@ -67,10 +100,4 @@ def decode_access_token(
     algorithm: str = "HS256",
 ) -> uuid.UUID:
     """Проверяет JWT и возвращает user_id."""
-    if not secret:
-        raise SecurityConfigError("JWT_SECRET не настроен")
-    try:
-        payload = jwt.decode(token, secret, algorithms=[algorithm])
-        return uuid.UUID(str(payload["sub"]))
-    except (jwt.InvalidTokenError, KeyError, ValueError) as exc:
-        raise TokenError("Недействительный токен") from exc
+    return decode_access_token_claims(token, secret=secret, algorithm=algorithm).user_id

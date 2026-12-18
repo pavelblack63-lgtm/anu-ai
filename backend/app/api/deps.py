@@ -26,7 +26,12 @@ from app.adapters.telegram.http_bot import HttpTelegramBot
 from app.adapters.telegram.http_publisher import HttpTelegramPublisher
 from app.agents.orchestrator import Orchestrator
 from app.core.config import get_settings
-from app.core.security import SecurityConfigError, TokenError, decode_access_token
+from app.core import token_revocation
+from app.core.security import (
+    SecurityConfigError,
+    TokenError,
+    decode_access_token_claims,
+)
 from app.db.session import get_session
 from app.domain.models import User
 from app.services.auth import get_user_roles
@@ -310,7 +315,7 @@ async def _resolve_user(
             detail="JWT_SECRET не настроен",
         )
     try:
-        user_id = decode_access_token(
+        claims = decode_access_token_claims(
             credentials.credentials,
             secret=settings.jwt_secret,
             algorithm=settings.jwt_algorithm,
@@ -318,7 +323,11 @@ async def _resolve_user(
     except (TokenError, SecurityConfigError) as exc:
         raise _UNAUTHORIZED from exc
 
-    user = await session.scalar(select(User).where(User.id == user_id))
+    # Отозванный (logout) токен недействителен до истечения срока (Этап 7)
+    if claims.jti and await token_revocation.get_token_revocation().is_revoked(claims.jti):
+        raise _UNAUTHORIZED
+
+    user = await session.scalar(select(User).where(User.id == claims.user_id))
     if user is None or not user.is_active:
         raise _UNAUTHORIZED
     return user
