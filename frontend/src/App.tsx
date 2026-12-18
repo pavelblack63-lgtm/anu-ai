@@ -12,6 +12,11 @@ import { HistoryPage } from "@/pages/History";
 import { LoginPage } from "@/pages/Login";
 import { MediaPage } from "@/pages/Media";
 import { NotFoundPage } from "@/pages/NotFound";
+import { AgentsPage } from "@/pages/Agents";
+import { IdeasPage } from "@/pages/Ideas";
+import { KnowledgePage } from "@/pages/Knowledge";
+import { ModelsPage } from "@/pages/Models";
+import { ResearchPage } from "@/pages/Research";
 import { SettingsPage } from "@/pages/Settings";
 import { apiRequest } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
@@ -90,6 +95,11 @@ export function App() {
           <Route path="analytics" element={<AnalyticsPage />} />
           <Route path="posts" element={<PostsPage />} />
           <Route path="calendar" element={<CalendarPage />} />
+          <Route path="research" element={<ResearchPage />} />
+          <Route path="knowledge" element={<KnowledgePage />} />
+          <Route path="ideas" element={<IdeasPage />} />
+          <Route path="agents" element={<AgentsPage />} />
+          <Route path="models" element={<ModelsPage />} />
           <Route path="assistant" element={<AssistantPage />} />
           <Route path="media" element={<MediaPage />} />
           <Route path="audit" element={<AuditPage />} />

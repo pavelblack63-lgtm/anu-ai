@@ -463,3 +463,117 @@ export interface ProviderTestOut {
   latency_ms: number | null;
   results: number;
 }
+
+export interface ResearchSourceRef {
+  id: string;
+  title: string;
+  url: string;
+  source_type: string;
+  trust_level: number;
+}
+
+export interface ResearchSource {
+  id: string;
+  title: string;
+  url: string;
+  author: string | null;
+  published_at: string | null;
+  accessed_at: string;
+  summary: string;
+  key_points: string[] | null;
+  source_type: string;
+  trust_level: number;
+  topics: string[] | null;
+  created_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ResearchClaim {
+  id: string;
+  source_id: string;
+  post_id: string | null;
+  text: string;
+  claim_type: string;
+  verified: boolean;
+  verified_by_id: string | null;
+  verified_at: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  source?: ResearchSourceRef | null;
+}
+
+export interface KnowledgeDocument {
+  id: string;
+  title: string;
+  source_type: string;
+  source_ref: string | null;
+  content: string;
+  doc_metadata: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeHit {
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  content: string;
+  distance: number;
+}
+
+export interface ContentIdea {
+  id: string;
+  channel_id: string;
+  title: string;
+  description: string;
+  goal: string | null;
+  format: string | null;
+  suggested_date: string | null;
+  information_cause: string | null;
+  potential_cta: string | null;
+  needs_research: boolean;
+  needs_image: boolean;
+  priority: number;
+  status: string;
+  segment_id: string | null;
+  rubric_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelPurposeInfo {
+  purpose: string;
+  description: string;
+  source: string;
+  model: string | null;
+  host: string | null;
+  chain: string[];
+}
+
+export interface ModelUsageRow {
+  purpose: string | null;
+  model: string | null;
+  calls: number;
+  total_tokens: number;
+  total_cost: number;
+}
+
+export interface ModelUsageSummary {
+  period_days: number;
+  calls: number;
+  errors: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_cost: number;
+  avg_latency_ms: number | null;
+  currency: string;
+  by_model: ModelUsageRow[];
+}
+
+export interface AgentRoleInfo {
+  code: string;
+  title: string;
+  allowed_without_hermes: boolean;
+}
