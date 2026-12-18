@@ -31,6 +31,7 @@ Hermes **не имеет доступа** к токену публикации, 
 | [`docs/00-AUDIT.md`](docs/00-AUDIT.md) | Аудит окружения, VPS, Telegram-архива, документации Hermes |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Схемы сервисов и интеграции, структура, модель данных, изоляция, approval |
 | [`docs/HERMES_INTEGRATION.md`](docs/HERMES_INTEGRATION.md) | Установка Hermes, конфигурация профиля, HermesAdapter |
+| [`docs/TELEGRAM_ARCHIVE.md`](docs/TELEGRAM_ARCHIVE.md) | Telegram-архив: формат, получение, импорт, ошибки |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Аудит VPS, последовательность развёртывания, backup, чек-листы |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | Модель безопасности |
 | [`docs/adr/`](docs/adr/) | ADR-001…006 — принятые архитектурные решения |
@@ -108,8 +109,13 @@ docker compose --profile bot up -d        # бот согласования (н�
 
 ### 3. Импорт Telegram-архива
 
-Архив уже положен: `data/import/source/result.json`
-(2537 сообщений, 2020-04 → 2026-11, канал ID `1224099327`).
+Архив лежит в `data/import/source/result.json` (JSON-экспорт Telegram Desktop,
+в Git не хранится — приватные данные). В текущей инсталляции файл получен
+скрапингом `t.me/s/manustylist`: `data/import/source/result.tme_scrape.json`
+(1377 сообщений, 2020-04 → 2026-12, канал ID `1224099327`).
+
+Команда импорта, формат, получение файла и поведение при ошибках —
+[`docs/TELEGRAM_ARCHIVE.md`](docs/TELEGRAM_ARCHIVE.md).
 
 ---
 

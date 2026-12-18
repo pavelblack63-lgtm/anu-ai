@@ -1,0 +1,38 @@
+{
+  "name": "MANU Sample Channel",
+  "type": "public_channel",
+  "id": 999000111,
+  "messages": [
+    {
+      "id": 1,
+      "type": "message",
+      "date": "2026-01-10T10:00:00",
+      "date_unixtime": "1768039200",
+      "text": "Тестовое сообщение архива: базовый гардероб.",
+      "text_entities": [
+        {"type": "plain", "text": "Тестовое сообщение архива: базовый гардероб."}
+      ]
+    },
+    {
+      "id": 2,
+      "type": "message",
+      "date": "2026-01-11T12:30:00",
+      "date_unixtime": "1768134600",
+      "text": [
+        "Тест ",
+        {"type": "bold", "text": "смешанного"},
+        " формата текста"
+      ],
+      "text_entities": [],
+      "reactions": [{"type": "emoji", "count": 2, "emoji": "🔥"}]
+    },
+    {
+      "id": 3,
+      "type": "message",
+      "date": "2026-01-12T09:15:00",
+      "text": "Сообщение с отсутствующим медиа",
+      "photo": "photos/photo_1.jpg",
+      "photo_file_size": 12345
+    }
+  ]
+}

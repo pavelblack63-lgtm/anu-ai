@@ -31,7 +31,7 @@ frontend/dist/
 data/media/
 data/exports/
 data/backups/
-data/import/source/*.json
+data/import/source/*
 !data/import/source/.gitkeep
 
 # --- Логи и рантайм ---
