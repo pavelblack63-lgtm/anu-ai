@@ -8,6 +8,7 @@ from app.adapters.errors import AdapterError
 from app.adapters.hermes.base import HermesAdapter
 from app.api.deps import get_hermes_adapter
 from app.api.http_errors import adapter_error_to_http
+from app.core.config import get_settings
 from app.schemas.ai import HermesCapabilitiesOut, HermesHealthOut
 
 router = APIRouter(prefix="/hermes", tags=["hermes"])
@@ -17,6 +18,11 @@ router = APIRouter(prefix="/hermes", tags=["hermes"])
 async def hermes_health(
     adapter: HermesAdapter = Depends(get_hermes_adapter),
 ) -> HermesHealthOut:
+    settings = get_settings()
+    if not settings.hermes_enabled:
+        return HermesHealthOut(
+            ok=False, status="not_configured", detail="HERMES_ENABLED=false"
+        )
     health = await adapter.health_check()
     return HermesHealthOut(ok=health.ok, status=health.status, detail=health.detail)
 

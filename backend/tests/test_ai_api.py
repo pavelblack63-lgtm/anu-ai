@@ -17,6 +17,7 @@ from app.adapters.hermes.base import HermesHealth
 from app.agents.orchestrator import AIResult
 from app.api.deps import get_hermes_adapter, get_llm_adapter, get_orchestrator
 from app.domain.models import Channel, ImportedMessage, MessageTheme
+from app.core.config import get_settings
 from app.main import app
 
 
@@ -177,6 +178,19 @@ async def test_hermes_health_and_capabilities(api_client, overrides) -> None:
     resp = await api_client.get("/api/v1/hermes/capabilities")
     assert resp.status_code == 200
     assert resp.json()["capabilities"]["features"] == ["runs"]
+
+
+async def test_hermes_health_not_configured(api_client, overrides, monkeypatch) -> None:
+    """HERMES_ENABLED=false -> честный статус not_configured, без сетевой пробы."""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "hermes_enabled", False)
+
+    resp = await api_client.get("/api/v1/hermes/health")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["status"] == "not_configured"
 
 
 # =====================================================================
