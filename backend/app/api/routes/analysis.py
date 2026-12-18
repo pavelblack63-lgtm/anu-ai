@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.adapters.errors import AdapterError
 from app.agents.orchestrator import Orchestrator
 from app.api.deps import get_orchestrator
+from app.api.rate_limit import rate_limit_ai
 from app.api.http_errors import adapter_error_to_http
 from app.db.session import get_session
 from app.domain.models import (
@@ -276,6 +277,7 @@ async def classify_channel_messages(
     "/classify-llm",
     response_model=LLMClassificationOut,
     summary="Классифицировать сообщения через AI-модель",
+    dependencies=[Depends(rate_limit_ai)],
 )
 async def classify_channel_messages_llm(
     channel_id: uuid.UUID = Query(..., description="Внутренний UUID канала"),
@@ -460,6 +462,7 @@ async def list_content_ideas(
     response_model=list[ContentIdeaOut],
     status_code=status.HTTP_201_CREATED,
     summary="Сгенерировать идеи контента",
+    dependencies=[Depends(rate_limit_ai)],
 )
 async def generate_content_ideas(
     request: IdeaGenerateRequest,

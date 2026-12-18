@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.rate_limit import rate_limit_login
 from app.core.config import get_settings
 from app.core.security import SecurityConfigError, create_access_token
 from app.db.session import get_session
@@ -37,7 +38,12 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-@router.post("/login", response_model=TokenOut, summary="Вход")
+@router.post(
+    "/login",
+    response_model=TokenOut,
+    summary="Вход",
+    dependencies=[Depends(rate_limit_login)],
+)
 async def login(
     payload: LoginRequest,
     request: Request,

@@ -24,6 +24,8 @@ os.environ["DATABASE_URL"] = "postgresql+asyncpg://postgres@/manu_test?host=/tmp
 # Секрет для тестовых JWT (не production), достаточной длины для HS256
 os.environ.setdefault("JWT_SECRET", "test-secret-not-for-production-0123456789abcdef")
 os.environ.setdefault("AUTH_REQUIRED", "false")
+# В общих тестах rate limiting выключен; он проверяется отдельно (test_rate_limit.py)
+os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 
 
 # =====================================================================

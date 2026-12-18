@@ -17,6 +17,7 @@ from app.api.deps import (
     get_storage_adapter,
 )
 from app.api.http_errors import adapter_error_to_http
+from app.api.rate_limit import rate_limit_ai
 from app.core.config import get_settings
 from app.db.session import get_session
 from app.domain.models import Channel, MediaAsset
@@ -53,6 +54,7 @@ def _build_service(
     "/search",
     response_model=list[MediaSearchResultOut],
     summary="Поиск изображений у провайдера",
+    dependencies=[Depends(rate_limit_ai)],
 )
 async def search_images(
     request: MediaSearchRequest,
@@ -93,6 +95,7 @@ async def search_images(
     response_model=MediaItemOut,
     status_code=status.HTTP_201_CREATED,
     summary="Сгенерировать изображение",
+    dependencies=[Depends(rate_limit_ai)],
 )
 async def generate_image(
     request: MediaGenerateRequest,

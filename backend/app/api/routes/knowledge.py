@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.errors import AdapterError
 from app.adapters.llm.base import LLMAdapter
 from app.api.deps import get_llm_adapter
+from app.api.rate_limit import rate_limit_ai
 from app.api.http_errors import adapter_error_to_http
 from app.db.session import get_session
 from app.schemas.ai import (
@@ -26,6 +27,7 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
     response_model=KnowledgeIngestOut,
     status_code=status.HTTP_201_CREATED,
     summary="Добавить документ в базу знаний",
+    dependencies=[Depends(rate_limit_ai)],
 )
 async def ingest_document(
     data: KnowledgeDocumentCreate,
@@ -79,6 +81,7 @@ async def list_documents(
     "/search",
     response_model=list[KnowledgeSearchHitOut],
     summary="Поиск по базе знаний",
+    dependencies=[Depends(rate_limit_ai)],
 )
 async def search_knowledge(
     request: KnowledgeSearchRequest,

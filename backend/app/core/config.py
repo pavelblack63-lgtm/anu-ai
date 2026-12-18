@@ -38,6 +38,17 @@ class Settings(BaseSettings):
     # Период доставки transactional outbox уведомлений модерации, сек
     notification_outbox_interval: int = 30
 
+    # --- Rate limiting (Этап 6) ---
+    # Включён всегда; выключается только явно (для отладки/тестов).
+    rate_limit_enabled: bool = True
+    # Ошибки входа: попыток в минуту на IP клиента
+    rate_limit_login_per_minute: int = 10
+    # Дорогие AI-endpoints: запросов в минуту на пользователя (или IP без токена)
+    rate_limit_ai_per_minute: int = 30
+    # Доверенные reverse-proxy (CSV IP), от которых принимается X-Forwarded-For.
+    # Пусто → заголовок игнорируется (клиент = прямой peer).
+    rate_limit_trusted_proxies: str = ""
+
     # --- Telegram ---
     # ID канала @manustylist (из экспорта, docs/00-AUDIT.md §4.2)
     telegram_channel_id: int = 1224099327
