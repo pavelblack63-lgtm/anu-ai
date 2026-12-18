@@ -803,6 +803,37 @@ class TelegramApprovalMessage(Base, TimestampMixin):
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class NotificationOutbox(Base, TimestampMixin):
+    """Transactional outbox уведомлений модерации (Этап 5).
+
+    Строка создаётся в той же транзакции, что и перевод поста в IN_REVIEW;
+    отправку в Telegram выполняет отдельный воркер строго после commit.
+    Статусы: pending → sent (Telegram вернул message_id) | failed.
+    """
+
+    __tablename__ = "notification_outbox"
+    __table_args__ = (
+        Index("ix_notification_outbox_status", "status", "created_at"),
+        Index("ix_notification_outbox_post", "post_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    post_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("posts.id", ondelete="CASCADE"), nullable=False
+    )
+    post_version_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("post_versions.id", ondelete="CASCADE"), nullable=False
+    )
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    can_approve: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # pending | sent | failed
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 # =====================================================================
 # Доработка публикаций (revision workflow)
 # =====================================================================

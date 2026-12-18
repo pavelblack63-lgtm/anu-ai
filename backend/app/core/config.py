@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     celery_result_backend: str = ""
     # Период свипа запланированных публикаций, сек (§6.12)
     publish_sweep_interval: int = 60
+    # Период доставки transactional outbox уведомлений модерации, сек
+    notification_outbox_interval: int = 30
 
     # --- Telegram ---
     # ID канала @manustylist (из экспорта, docs/00-AUDIT.md §4.2)

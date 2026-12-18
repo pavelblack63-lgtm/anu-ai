@@ -57,6 +57,22 @@ def publish_due_posts() -> dict[str, Any]:
     return run_async(_publish_due_posts())
 
 
+@celery_app.task(name="app.workers.tasks.deliver_notification_outbox")
+def deliver_notification_outbox() -> dict[str, Any]:
+    """Доставляет transactional outbox уведомлений модерации.
+
+    Запускается строго после commit транзакции submit: события, оставшиеся
+    после rollback, доставлены не будут.
+    """
+    return run_async(_deliver_notification_outbox())
+
+
+async def _deliver_notification_outbox() -> dict[str, Any]:
+    from app.services.notification_outbox import deliver_pending_outbox
+
+    return await deliver_pending_outbox()
+
+
 async def _publish_due_posts() -> dict[str, Any]:
     # Импорты внутри функции: celery импортирует модуль до инициализации
     # окружения, а сервисы тянут настройки и БД.

@@ -100,6 +100,12 @@ celery_app.conf.update(
             "task": "app.workers.tasks.publish_due_posts",
             "schedule": float(_settings.publish_sweep_interval),
         },
+        # Доставка transactional outbox уведомлений модерации (Этап 5):
+        # уведомление уходит только после commit транзакции submit.
+        "deliver-notification-outbox": {
+            "task": "app.workers.tasks.deliver_notification_outbox",
+            "schedule": float(_settings.notification_outbox_interval),
+        },
         # Генерация контента вынесена на Hermes (cron-джоб в профиле manu,
         # helper manu_push_post.py) — Celery-задача generate-hourly-posts отключена.
     },

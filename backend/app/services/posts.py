@@ -305,9 +305,11 @@ class PostService:
         post.status = IN_REVIEW
         await self.session.flush()
 
-        # Автоматически отправляем карточку согласования в Telegram.
-        # Ошибка Telegram не должна ломать отправку на согласование.
-        await notify_review(self.session, post_id)
+        # Уведомление модерации — через transactional outbox: событие
+        # коммитится вместе с IN_REVIEW, отправляет отдельный воркер после commit.
+        from app.services.notification_outbox import enqueue_review_notifications
+
+        await enqueue_review_notifications(self.session, post=post, version=version)
         return post
 
     async def request_revision(
@@ -546,38 +548,6 @@ class PostService:
         roles = set(await get_user_roles(self.session, actor.id))
         if not roles & {"OWNER", "EDITOR"}:
             raise ApprovalPermissionError("Доработка доступна только OWNER или EDITOR")
-
-
-async def notify_review(session: AsyncSession, post_id: uuid.UUID) -> None:
-    """Отправляет карточку согласования всем получателям (OWNER/EDITOR).
-
-    Ошибки Telegram логируются и не прерывают публикацию/доработку:
-    статус поста уже изменён, карточку всегда можно отправить повторно.
-    """
-    try:
-        from app.adapters.telegram.http_bot import HttpTelegramBot
-        from app.services.app_settings import AppSettingsService
-        from app.services.approval_bot import ApprovalBotService, approval_recipients
-
-        resolved = await AppSettingsService(session).telegram()
-        if not resolved.bot_token or resolved.owner_user_id is None:
-            return
-        bot = HttpTelegramBot(resolved.bot_token, timeout=30)
-        try:
-            service = ApprovalBotService(session, bot)
-            for chat_id, can_approve in await approval_recipients(
-                session, resolved.owner_user_id
-            ):
-                await service.notify_post(
-                    post_id,
-                    chat_id=chat_id,
-                    dashboard_url=resolved.dashboard_url or "",
-                    allow_approve=can_approve,
-                )
-        finally:
-            await bot.aclose()
-    except Exception as exc:  # уведомление не должно ломать flow
-        logger.warning("Failed to send Telegram notification for post %s: %s", post_id, exc)
 
 
 def post_to_dict(post: Post) -> dict[str, Any]:
