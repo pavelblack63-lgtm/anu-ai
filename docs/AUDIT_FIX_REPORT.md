@@ -127,7 +127,10 @@
 
 ## Этап 10 — CI и GAP-ANALYSIS
 
-**Статус:** PASS — коммит `01d5269`
+**Статус:** PARTIAL (BLOCKED на активации в GitHub) — коммит `c0255b6` (после
+перезаписи истории `filter-branch` — `7e3104a`). Workflow подготовлен и валиден,
+но критерий «CI запускается на тестовом PR/ветке» не подтверждён: `.github/workflows/ci.yml`
+нельзя запушить OAuth-токеном без scope `workflow` (см. «Повторная проверка» ниже).
 
 - CI-workflow хранится в `docs/ci-workflow.yml`: GitHub отклоняет push
   `.github/workflows/*` с текущим OAuth-токеном (нет scope `workflow`).
@@ -150,7 +153,7 @@
 | C. Ручная публикация | PASS — живая публикация одобренного поста `6ffc757e-12c3-4e44-b6ac-9d3ee414f616` через `POST /api/v1/publishing/posts/{id}` (OWNER): job `1de319f2-31da-4c1b-9405-f59a4ce2cceb`, `telegram_message_id=3313`, `https://t.me/manustylist/3313` → 200, пост `PUBLISHED`; остальные 4 APPROVED-поста оставлены владельцу |
 | D. Отложенная публикация | PASS — тест «флаг выключен после enqueue»: Telegram не вызывается, пост остаётся `SCHEDULED` |
 | E. Hermes | PASS — health ok; статусы `unreachable`/`timeout`/`unauthorized`/`protocol_error`/`not_configured` покрыты тестами |
-| F. Rate limiting | PASS — живая проверка login 429; окно восстановления (TTL 60 c) |
+| F. Rate limiting | PASS — живая проверка login 429; окно восстановления (TTL 60 c); unit-тест `test_window_resets_after_expiry` |
 
 **Живое состояние после этапов:**
 - `alembic current` → `b4e6c2f8d1a3 (head)`

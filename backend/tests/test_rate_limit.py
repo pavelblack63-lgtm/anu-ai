@@ -162,3 +162,25 @@ async def test_redis_unavailable_falls_back_to_memory_with_warning(caplog) -> No
     assert second.retry_after >= 1
     assert any("Redis недоступен" in rec.getMessage() for rec in caplog.records)
     await lim.close()
+
+
+async def test_window_resets_after_expiry(monkeypatch) -> None:
+    """Сценарий F.4 этапа 11: после окна ограничения доступ восстанавливается."""
+    from types import SimpleNamespace
+
+    lim = RateLimiter("")
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(
+        rate_limit_module, "time", SimpleNamespace(monotonic=lambda: clock["now"])
+    )
+
+    first = await lim.hit("login", "ip:198.51.100.7", limit=1)
+    blocked = await lim.hit("login", "ip:198.51.100.7", limit=1)
+    assert first.allowed is True
+    assert blocked.allowed is False
+    assert blocked.retry_after >= 1
+
+    clock["now"] += 61.0
+    recovered = await lim.hit("login", "ip:198.51.100.7", limit=1)
+    assert recovered.allowed is True
+    assert recovered.remaining == 0

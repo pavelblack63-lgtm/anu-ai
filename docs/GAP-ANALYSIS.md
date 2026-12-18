@@ -153,7 +153,7 @@
 
 **Команды и результаты:**
 - `cd backend && ruff check .` → `All checks passed!`
-- `cd backend && python -m pytest -q` → **370 passed, 26 skipped**
+- `cd backend && python -m pytest -q` → **377 passed, 26 skipped**
   (встраиваемый PostgreSQL 18 + pgvector; пропущены тесты, требующие приватный
   архив `result.json` на 2537 сообщений)
 - `cd frontend && npm run typecheck && npm run build` → ok (проверяется в Docker-сборке и в CI)
@@ -176,6 +176,11 @@
 | 8 | `5c828b6` | Канонический источник промптов ролей — `prompts/<role>/system.md`; плоские дубли `prompts/*.md` удалены |
 | 9 | `12bd818` | Документация Telegram-архива (`docs/TELEGRAM_ARCHIVE.md`), синтетический архив для тестов, `.gitignore` |
 | 10 | этот коммит | CI GitHub Actions + актуализация GAP-ANALYSIS |
+
+**Коммиты после этапа 10 (HEAD `46919d5`):** `d4181eb` (vitest-тесты фронтенда),
+`d91ac51` (§9: 6 страниц UI), `aa44bdd` (§6.2: контент-план и пропорции),
+`ab79a14` (§17: e2e-тест публикации), `7e3104a`/`46919d5` (workflow перенесён
+в `docs/ci-workflow.yml` — у OAuth-токена нет scope `workflow`).
 
 **Оставшиеся риски и ограничения:**
 - 26 тестов пропущено: приватный архив Telegram Desktop (`data/import/source/result.json`,
