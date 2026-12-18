@@ -59,9 +59,6 @@ filterwarnings = [
     # Контейнер без XDG_RUNTIME_DIR: сторонняя библиотека platformdirs
     # предупреждает о fallback — на работу тестов не влияет.
     "ignore::platformdirs.api.RuntimeDirWarning",
-    # FastAPI/Starlette: 422-ответы триггерят deprecation-константу внутри
-    # фреймворка; наш код литерал 422 уже использует.
-    "ignore::starlette.exceptions.StarletteDeprecationWarning",
 ]
 
 [tool.ruff]
