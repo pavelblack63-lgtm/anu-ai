@@ -25,19 +25,25 @@ logger = logging.getLogger(__name__)
 
 
 def run_async(coro):
-    """Run async coroutine properly handling event loop context."""
+    """Выполняет корутину в собственном event loop, затем закрывает пул БД.
+
+    Celery worker (prefork) переиспользует процесс для следующих задач, поэтому
+    нельзя оставлять соединения asyncpg, привязанные к закрытому loop: каждая
+    задача получает новый loop, а пул SQLAlchemy освобождается в этом же loop.
+    """
+    from app.db.session import dispose_engine
+
+    loop = asyncio.new_event_loop()
     try:
-        asyncio.get_running_loop()
-        # We're in an event loop, run in a separate thread
-        import concurrent.futures
-        def run_coro():
-            return asyncio.run(coro)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(run_coro)
-            return future.result(timeout=300)
-    except RuntimeError:
-        # No running event loop, safe to use asyncio.run()
-        return asyncio.run(coro)
+        asyncio.set_event_loop(loop)
+        return loop.run_until_complete(coro)
+    finally:
+        try:
+            loop.run_until_complete(dispose_engine())
+        except Exception:
+            logger.exception("dispose_engine в Celery-задаче не удался")
+        asyncio.set_event_loop(None)
+        loop.close()
 
 
 @celery_app.task(name="app.workers.tasks.ping")

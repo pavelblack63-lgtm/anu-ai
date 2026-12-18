@@ -9,26 +9,13 @@
 
 from __future__ import annotations
 
-import os
 import sys
 
-
-def _is_celery_process() -> bool:
-    """True только для процессов Celery (worker/beat)."""
-    if os.environ.get("ENVIRONMENT", "").lower() == "test":
-        return False
-    argv = " ".join(sys.argv[:3]).lower()
-    return "celery" in os.path.basename(sys.argv[0]).lower() or "celery" in argv
-
-
-# gevent monkey-patching нужен процессам Celery (worker/beat): зелёные потоки
-# дают asyncpg свой контекст. В backend (uvicorn) и тестах патч, наоборот,
-# ломает asyncio/httpx и sync-зависимости FastAPI (threadpool) — не применяем.
-if _is_celery_process():
-    import gevent.monkey
-
-    gevent.monkey.patch_all()
-
+# gevent не используется намеренно: monkey-patching ломает asyncio/asyncpg
+# (соединения «прилипают» к чужому event loop, задачи в gevent-пуле делят один
+# поток и падают с «asyncio.run() cannot be called from a running event loop»).
+# Worker работает на prefork pool — см. app/workers/tasks.py:run_async
+# (свой event loop на задачу + dispose пула после неё).
 from celery import Celery
 
 from app.core.config import get_settings
@@ -92,7 +79,6 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
-    worker_pool="gevent",
     beat_schedule={
         # Свип запланированных публикаций (§6.12): публикует только те посты,
         # у которых approval актуален — проверка выполняется внутри
