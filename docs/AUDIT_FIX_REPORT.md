@@ -144,7 +144,7 @@
 | --- | --- |
 | A. Авторизация | PASS — живая проверка login → me → logout → 401 → login |
 | B. Пост и approval | PASS — покрыто тестами outbox/approval (`test_notification_outbox`, `test_posts`, `test_approval_bot`) |
-| C. Ручная публикация | PASS по тестам (`test_publishing_service`, `test_publishing_settings_source`); живая публикация в канал не выполнялась — по AUDIT_AND_FIX требует отдельного разрешения |
+| C. Ручная публикация | PASS — живая публикация одобренного поста `6ffc757e-12c3-4e44-b6ac-9d3ee414f616` через `POST /api/v1/publishing/posts/{id}` (OWNER): job `1de319f2-31da-4c1b-9405-f59a4ce2cceb`, `telegram_message_id=3313`, `https://t.me/manustylist/3313` → 200, пост `PUBLISHED`; остальные 4 APPROVED-поста оставлены владельцу |
 | D. Отложенная публикация | PASS — тест «флаг выключен после enqueue»: Telegram не вызывается, пост остаётся `SCHEDULED` |
 | E. Hermes | PASS — health ok; статусы `unreachable`/`timeout`/`unauthorized`/`protocol_error`/`not_configured` покрыты тестами |
 | F. Rate limiting | PASS — живая проверка login 429; окно восстановления (TTL 60 c) |
