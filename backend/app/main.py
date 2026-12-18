@@ -22,6 +22,7 @@ from app.api.routes import (
     auth_routes,
     calendar,
     channels,
+    content_plan,
     dashboard,
     health,
     hermes,
@@ -125,6 +126,7 @@ def create_app() -> FastAPI:
     app.include_router(dashboard.router, prefix="/api/v1", dependencies=protected)
     app.include_router(posts.router, prefix="/api/v1", dependencies=protected)
     app.include_router(calendar.router, prefix="/api/v1", dependencies=protected)
+    app.include_router(content_plan.router, prefix="/api/v1", dependencies=protected)
     app.include_router(telegram_bot.router, prefix="/api/v1")
     app.include_router(publishing.router, prefix="/api/v1", dependencies=protected)
     app.include_router(research.router, prefix="/api/v1", dependencies=protected)

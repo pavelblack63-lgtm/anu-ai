@@ -1106,3 +1106,37 @@ class AppSetting(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
+
+class ContentPlanItem(Base, TimestampMixin):
+    """Пункт контент-плана (§6.2): что и когда планируется опубликовать.
+
+    Пропорции считаются по рубрикам: цель (`rubrics.content_share_percent`),
+    план (эти пункты) и факт (опубликованные за период посты).
+    """
+
+    __tablename__ = "content_plan_items"
+    __table_args__ = (
+        Index("ix_content_plan_channel_date", "channel_id", "planned_date"),
+        Index("ix_content_plan_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
+    )
+    planned_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    rubric_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("rubrics.id", ondelete="SET NULL"), nullable=True
+    )
+    segment_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("audience_segments.id", ondelete="SET NULL"), nullable=True
+    )
+    # planned | in_progress | done | cancelled
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="planned")
+    post_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("posts.id", ondelete="SET NULL"), nullable=True
+    )
+    notes: Mapped[str | None] = mapped_column(Text)

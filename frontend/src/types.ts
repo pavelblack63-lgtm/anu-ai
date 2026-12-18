@@ -577,3 +577,36 @@ export interface AgentRoleInfo {
   title: string;
   allowed_without_hermes: boolean;
 }
+
+export interface ContentPlanItem {
+  id: string;
+  channel_id: string;
+  planned_date: string;
+  title: string;
+  description: string | null;
+  rubric_id: string | null;
+  segment_id: string | null;
+  status: string;
+  post_id: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RubricShareRow {
+  rubric_id: string | null;
+  name: string | null;
+  target_percent: number | null;
+  planned: number;
+  planned_percent: number;
+  published: number;
+  published_percent: number;
+}
+
+export interface ContentPlanProportions {
+  channel_id: string;
+  days: number;
+  planned_total: number;
+  published_total: number;
+  rows: RubricShareRow[];
+}

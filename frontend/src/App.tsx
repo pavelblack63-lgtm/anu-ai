@@ -13,6 +13,7 @@ import { LoginPage } from "@/pages/Login";
 import { MediaPage } from "@/pages/Media";
 import { NotFoundPage } from "@/pages/NotFound";
 import { AgentsPage } from "@/pages/Agents";
+import { ContentPlanPage } from "@/pages/ContentPlan";
 import { IdeasPage } from "@/pages/Ideas";
 import { KnowledgePage } from "@/pages/Knowledge";
 import { ModelsPage } from "@/pages/Models";
@@ -95,6 +96,7 @@ export function App() {
           <Route path="analytics" element={<AnalyticsPage />} />
           <Route path="posts" element={<PostsPage />} />
           <Route path="calendar" element={<CalendarPage />} />
+          <Route path="content-plan" element={<ContentPlanPage />} />
           <Route path="research" element={<ResearchPage />} />
           <Route path="knowledge" element={<KnowledgePage />} />
           <Route path="ideas" element={<IdeasPage />} />

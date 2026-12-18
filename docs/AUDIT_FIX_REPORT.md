@@ -156,3 +156,14 @@
   `llm_configured: true`, `telegram_bot_configured: true`, `publishing_configured: true`
 - контейнеры: backend healthy, frontend healthy, worker/beat/telegram-bot running
 - beat: `publish-due-posts` (60 c) + `deliver-notification-outbox` (30 c)
+
+---
+
+## Дополнительно вне рамок аудита (2026-12-18)
+
+- Frontend unit-тесты: `vitest` + `jsdom` (`npm test`), тесты `lib/utils`, `stores/auth`; шаг в CI.
+- §9 GAP: добавлены 6 недостающих страниц — «Контент-план», «Идеи», «Research»,
+  «База знаний», «AI Agents», «Модели» (навигация 15 пунктов).
+- §6.2 GAP: `content_plan_items` (миграция `d6e9f2a4b7c1`), `/api/v1/content-plan`
+  (CRUD) и `/api/v1/content-plan/proportions` (цель/план/факт по рубрикам), тесты.
+- Живая публикация: пост `6ffc757e…` → `https://t.me/manustylist/3313` (job `published`).
