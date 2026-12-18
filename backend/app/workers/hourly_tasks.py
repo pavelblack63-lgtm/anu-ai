@@ -34,7 +34,7 @@ async def _generate_hourly_posts() -> dict[str, Any]:
             result = await generator.generate_and_schedule()
             report.update(result)
             await session.commit()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.exception("generate_hourly_posts failed")
         report["errors"]["fatal"] = f"{type(exc).__name__}: {exc}"
     finally:

@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 from sqlalchemy import select
 
@@ -25,9 +27,9 @@ OWNER_TELEGRAM_ID = 555
 
 
 class FakeBot:
-    sent: list[dict] = []
-    error: Exception | None = None
-    next_message_id: int = 5000
+    sent: ClassVar[list[dict]] = []
+    error: ClassVar[Exception | None] = None
+    next_message_id: ClassVar[int] = 5000
 
     def __init__(self, token: str, **kwargs) -> None:
         self.token = token

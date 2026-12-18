@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import sys
 
+
 def _is_celery_process() -> bool:
     """True только для процессов Celery (worker/beat)."""
     if os.environ.get("ENVIRONMENT", "").lower() == "test":
@@ -29,7 +30,6 @@ if _is_celery_process():
     gevent.monkey.patch_all()
 
 from celery import Celery
-from celery.schedules import crontab
 
 from app.core.config import get_settings
 
@@ -40,8 +40,9 @@ _BACKEND = _settings.celery_result_backend or _settings.redis_url
 celery_app = Celery("manu", broker=_BROKER, backend=_BACKEND)
 
 # Сброс engine при инициализации worker'а (важно для asyncpg + prefork pool)
-from celery.signals import worker_process_init
 import logging
+
+from celery.signals import worker_process_init
 
 _logger = logging.getLogger(__name__)
 _handler = logging.StreamHandler(sys.stdout)

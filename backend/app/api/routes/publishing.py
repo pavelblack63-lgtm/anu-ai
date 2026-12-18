@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.storage.local import LocalStorageAdapter
 from app.adapters.telegram.publisher import TelegramPublisher
 from app.api.deps import get_storage_adapter, get_telegram_publisher, require_owner
-from app.core.config import get_settings
 from app.db.session import get_session
 from app.domain.models import User
 from app.schemas.publishing import (

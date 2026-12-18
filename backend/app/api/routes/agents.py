@@ -8,8 +8,8 @@ from app.adapters.errors import AdapterError
 from app.agents.orchestrator import Orchestrator
 from app.agents.roles import ALLOWED_WITHOUT_HERMES, ROLE_TITLES, ROLES, TASK_ROLE
 from app.api.deps import get_orchestrator
-from app.api.rate_limit import rate_limit_ai
 from app.api.http_errors import adapter_error_to_http
+from app.api.rate_limit import rate_limit_ai
 from app.schemas.ai import AgentRoleOut, AgentTaskOut, AgentTaskRequest
 
 router = APIRouter(prefix="/agents", tags=["agents"])

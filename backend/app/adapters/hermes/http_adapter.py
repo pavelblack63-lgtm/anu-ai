@@ -157,7 +157,8 @@ class HttpHermesAdapter:
         response = await self._request("GET", "/v1/capabilities")
         if response.status_code in (401, 403):
             raise AdapterAuthError(
-                f"/v1/capabilities: HTTP {response.status_code}: проверьте API_SERVER_KEY/HERMES_API_KEY"
+                f"/v1/capabilities: HTTP {response.status_code}: "
+                "проверьте API_SERVER_KEY/HERMES_API_KEY"
             )
         if response.status_code != 200:
             raise AdapterResponseError(
@@ -188,7 +189,8 @@ class HttpHermesAdapter:
         )
         if response.status_code in (401, 403):
             raise AdapterAuthError(
-                f"POST /v1/runs: HTTP {response.status_code}: проверьте API_SERVER_KEY/HERMES_API_KEY"
+                f"POST /v1/runs: HTTP {response.status_code}: "
+                "проверьте API_SERVER_KEY/HERMES_API_KEY"
             )
         if response.status_code not in (200, 201, 202):
             raise AdapterResponseError(

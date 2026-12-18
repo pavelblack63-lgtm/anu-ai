@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.errors import AdapterError
 from app.adapters.llm.base import LLMAdapter
 from app.api.deps import get_llm_adapter
-from app.api.rate_limit import rate_limit_ai
 from app.api.http_errors import adapter_error_to_http
+from app.api.rate_limit import rate_limit_ai
 from app.db.session import get_session
 from app.schemas.ai import (
     KnowledgeIngestOut,

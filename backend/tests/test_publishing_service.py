@@ -306,7 +306,7 @@ def publisher_override(monkeypatch, tmp_path):
         telegram_publish_token="token",
         telegram_publish_channel="@test",
     )
-    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced)
+    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced, raising=False)
     from app.services import app_settings as app_settings_service
 
     monkeypatch.setattr(app_settings_service, "get_settings", lambda: forced)

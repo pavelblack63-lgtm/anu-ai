@@ -12,8 +12,8 @@ from sqlalchemy.orm import selectinload
 from app.adapters.errors import AdapterError
 from app.agents.orchestrator import Orchestrator
 from app.api.deps import get_orchestrator
-from app.api.rate_limit import rate_limit_ai
 from app.api.http_errors import adapter_error_to_http
+from app.api.rate_limit import rate_limit_ai
 from app.db.session import get_session
 from app.domain.models import (
     AudienceSegment,

@@ -17,9 +17,9 @@ from app.api.deps import get_hermes_health_adapter, get_media_root, require_auth
 from app.core.config import get_settings
 from app.db.session import get_session
 from app.domain.models import PublishJob
-from app.services.app_settings import AppSettingsService
 from app.schemas.analytics import HealthDetailedOut
 from app.schemas.telegram import HealthOut
+from app.services.app_settings import AppSettingsService
 
 router = APIRouter(tags=["health"])
 

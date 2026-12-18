@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.models import Channel, Post
+from app.domain.models import Channel
 from app.services.posts import PostService
 
 
@@ -28,7 +28,7 @@ class HourlyTemplate:
     variables: dict[str, list[str] | str]
 
     @classmethod
-    def from_file(cls, path: Path) -> "HourlyTemplate":
+    def from_file(cls, path: Path) -> HourlyTemplate:
         data = json.loads(path.read_text(encoding="utf-8"))
         return cls(
             id=data["id"],
@@ -84,11 +84,13 @@ class HourlyPostGenerator:
                 # Находим канал для этого сегмента
                 channel = await self._get_channel_for_segment(template.segment)
                 if not channel:
-                    report["errors"][template.id] = f"Канал для сегмента {template.segment} не найден"
+                    report["errors"][template.id] = (
+                        f"Канал для сегмента {template.segment} не найден"
+                    )
                     continue
 
                 # Создаём черновик
-                post, version = await self.post_service.create(
+                post, _version = await self.post_service.create(
                     channel_id=channel.id,
                     title=title,
                     content=content,
@@ -105,7 +107,7 @@ class HourlyPostGenerator:
                 report["posts_created"] += 1
                 report["posts_scheduled"] += 1
 
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 report["errors"][template.id] = f"{type(exc).__name__}: {exc}"
 
         return report
@@ -117,7 +119,7 @@ class HourlyPostGenerator:
         for path in templates_dir.glob("*.json"):
             try:
                 templates.append(HourlyTemplate.from_file(path))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 # Логируем, но не роняем весь процесс
                 print(f"Failed to load template {path}: {exc}")
         return templates

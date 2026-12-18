@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import inspect
-from typing import Any
-
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +15,6 @@ from fastapi.responses import JSONResponse
 from app import __version__
 from app.api.deps import close_adapters, require_auth
 from app.api.routes import (
-    hourly_posts,
     agents,
     analysis,
     analytics,
@@ -27,6 +25,7 @@ from app.api.routes import (
     dashboard,
     health,
     hermes,
+    hourly_posts,
     import_routes,
     knowledge,
     media,

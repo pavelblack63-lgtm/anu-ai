@@ -54,13 +54,13 @@ class FakePublisher:
 
 def _forced_settings(**overrides) -> Settings:
     real = get_settings()
-    base = dict(
-        environment="test",
-        database_url=real.database_url,
-        jwt_secret=real.jwt_secret,
-        telegram_publish_token=ENV_TOKEN,
-        telegram_publish_channel=ENV_CHANNEL,
-    )
+    base = {
+        "environment": "test",
+        "database_url": real.database_url,
+        "jwt_secret": real.jwt_secret,
+        "telegram_publish_token": ENV_TOKEN,
+        "telegram_publish_channel": ENV_CHANNEL,
+    }
     base.update(overrides)
     return Settings(**base)
 
@@ -71,7 +71,7 @@ def forced_env(monkeypatch):
     forced = _forced_settings()
     from app.services import app_settings as app_settings_service
 
-    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced)
+    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced, raising=False)
     monkeypatch.setattr(app_settings_service, "get_settings", lambda: forced)
     monkeypatch.setattr("app.core.config.get_settings", lambda: forced)
     return forced
@@ -183,11 +183,13 @@ async def test_channel_change_reflected_in_next_publication(
     assert publisher_override.calls[1]["channel"] == DB_CHANNEL_2
 
 
-async def test_missing_channel_blocks_sending(db_session, api_client, monkeypatch, tmp_path) -> None:
+async def test_missing_channel_blocks_sending(
+    db_session, api_client, monkeypatch, tmp_path
+) -> None:
     forced = _forced_settings(telegram_publish_channel="")
     from app.services import app_settings as app_settings_service
 
-    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced)
+    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced, raising=False)
     monkeypatch.setattr(app_settings_service, "get_settings", lambda: forced)
     app.dependency_overrides[get_storage_adapter] = lambda: _storage(tmp_path)
     try:
@@ -212,7 +214,7 @@ async def test_missing_token_blocks_sending(db_session, api_client, monkeypatch,
     forced = _forced_settings(telegram_publish_token="")
     from app.services import app_settings as app_settings_service
 
-    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced)
+    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced, raising=False)
     monkeypatch.setattr(app_settings_service, "get_settings", lambda: forced)
     app.dependency_overrides[get_storage_adapter] = lambda: _storage(tmp_path)
     try:

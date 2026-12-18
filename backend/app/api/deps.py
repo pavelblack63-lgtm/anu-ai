@@ -25,8 +25,8 @@ from app.adapters.storage.local import LocalStorageAdapter
 from app.adapters.telegram.http_bot import HttpTelegramBot
 from app.adapters.telegram.http_publisher import HttpTelegramPublisher
 from app.agents.orchestrator import Orchestrator
-from app.core.config import get_settings
 from app.core import token_revocation
+from app.core.config import get_settings
 from app.core.security import (
     SecurityConfigError,
     TokenError,

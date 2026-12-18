@@ -82,3 +82,7 @@ ignore = [
     # (4.3 МБ JSON, ~2 тыс. stat) укладывается в несколько миллисекунд.
     "ASYNC240",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# celery_app: gevent monkey-patch выполняется до импорта celery (порядок важен)
+"app/workers/celery_app.py" = ["E402"]

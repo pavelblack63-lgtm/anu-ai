@@ -12,7 +12,6 @@ approval, content hash и идемпотентности остаётся вну
 from __future__ import annotations
 
 import asyncio
-import greenlet
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -28,7 +27,7 @@ logger = logging.getLogger(__name__)
 def run_async(coro):
     """Run async coroutine properly handling event loop context."""
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
         # We're in an event loop, run in a separate thread
         import concurrent.futures
         def run_coro():
@@ -79,7 +78,6 @@ async def _publish_due_posts() -> dict[str, Any]:
     from app.adapters.storage.local import LocalStorageAdapter
     from app.adapters.telegram.http_publisher import HttpTelegramPublisher
     from app.api.deps import get_media_root
-    from app.core.config import get_settings
     from app.db.session import get_session_factory
     from app.domain.models import Post
     from app.services.app_settings import AppSettingsService

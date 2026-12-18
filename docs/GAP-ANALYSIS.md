@@ -5,6 +5,8 @@
 `/opt/anu-ai`, живой БД (`pg_tables`, 27 таблиц), живого API (`/openapi.json`,
 94 пути) и прогона тестов (`pytest`: 270 passed, 26 skipped).
 
+**Статус:** ниже — исторический снимок на 2026-11-29; актуальная картина — раздел «Актуализация» в конце документа.
+
 **Статусы:** ✅ реализовано · ⚠️ частично / расхождение · ❌ отсутствует
 
 ---
@@ -141,3 +143,46 @@
 6. **§14:** rate limiting.
 7. **§17:** E2E-сценарий (после архива и тестового канала).
 8. **§3.1:** развернуть Hermes отдельным сервисом и подтвердить живой вызов адаптера.
+
+---
+
+## Актуализация — 2026-12-18 (после аудита и этапов 0–10 AUDIT_AND_FIX.md)
+
+**Ветка:** `master`; **коммиты этапов 1–10:** `96f0191`, `0f2c0ee`, `7850b72`,
+`a8404c3`, `1300fa2`, `14a8852`, `8e5a402`, `e2d82e8`, `5c828b6`, `12bd818`,
+плюс коммит этапа 10 (CI + этот раздел).
+
+**Команды и результаты:**
+- `cd backend && ruff check .` → `All checks passed!`
+- `cd backend && python -m pytest -q` → **370 passed, 26 skipped**
+  (встраиваемый PostgreSQL 18 + pgvector; пропущены тесты, требующие приватный
+  архив `result.json` на 2537 сообщений)
+- `cd frontend && npm run typecheck && npm run build` → ok (проверяется в Docker-сборке и в CI)
+- CI: `.github/workflows/ci.yml` — на push в `master`/`main` и pull request:
+  backend (`ruff check`, `pytest`), frontend (`npm ci`, `typecheck`, `build`);
+  без production-секретов и без вызовов Telegram API
+
+**Что исправлено по этапам:**
+
+| Этап | Коммит | Что сделано |
+| --- | --- | --- |
+| 1 | `96f0191`, `0f2c0ee` | Hermes API server: реальный контракт `POST /v1/runs` (`input`/`instructions`, 202), `AdapterAuthError`, честные статусы health (`unauthorized`/`protocol_error`/`not_configured`), сетевые адреса (`extra_hosts: host-gateway`, маршрут `/p/manu`, Hermes API на `172.17.0.1:8642`) |
+| 2 | `7850b72` | Единый runtime-источник настроек Telegram-публикации (`AppSettingsService`: БД → `.env`) для ручного API, Celery-воркера, health и `/settings/public` |
+| 3 | `a8404c3` | `publishing_enabled` — guard в момент выполнения (`PublishingService.publish` + воркер), `report["skipped"]`, пост остаётся `SCHEDULED` |
+| 4 | `1300fa2` | `/api/v1/telegram/status` и `/api/v1/publishing/status` закрыты `require_owner`; UI показывает карточки только OWNER |
+| 5 | `14a8852` | Transactional outbox уведомлений модерации: `NotificationOutbox`, миграция `b4e6c2f8d1a3`, доставка `deliver-notification-outbox` в beat, retry и защита от устаревших событий |
+| 6 | `8e5a402` | Rate limiting: login 10/мин на IP, AI-endpoints 30/мин на пользователя; Redis + in-process fallback с WARNING; доверенные прокси для `X-Forwarded-For`; `429` + `Retry-After` |
+| 7 | `e2d82e8` | `POST /auth/logout` отзывает access-токен (`jti` в denylist до `exp`, Redis или in-process fallback) |
+| 8 | `5c828b6` | Канонический источник промптов ролей — `prompts/<role>/system.md`; плоские дубли `prompts/*.md` удалены |
+| 9 | `12bd818` | Документация Telegram-архива (`docs/TELEGRAM_ARCHIVE.md`), синтетический архив для тестов, `.gitignore` |
+| 10 | этот коммит | CI GitHub Actions + актуализация GAP-ANALYSIS |
+
+**Оставшиеся риски и ограничения:**
+- 26 тестов пропущено: приватный архив Telegram Desktop (`data/import/source/result.json`,
+  2537 сообщений) отсутствует в Git; на VPS лежит скрап `result.tme_scrape.json` (1377).
+- Rate limiting при недоступном Redis переходит на in-process счётчик (в пределах
+  процесса API) и пишет WARNING; при нескольких инстансах API лимиты раздельные.
+- Denylist отозванных `jti` хранится в Redis до `exp` токена (60 мин по умолчанию);
+  при недоступном Redis — in-process.
+- Frontend unit-тестов нет — проверяются `tsc --noEmit` и сборка Vite.
+- E2E-сценарий публикации в тестовый канал отдельным разрешением не выполнялся.

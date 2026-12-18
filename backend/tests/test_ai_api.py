@@ -16,8 +16,8 @@ from app.adapters.errors import AIUnavailable
 from app.adapters.hermes.base import HermesHealth
 from app.agents.orchestrator import AIResult
 from app.api.deps import get_hermes_adapter, get_llm_adapter, get_orchestrator
-from app.domain.models import Channel, ImportedMessage, MessageTheme
 from app.core.config import get_settings
+from app.domain.models import Channel, ImportedMessage, MessageTheme
 from app.main import app
 
 

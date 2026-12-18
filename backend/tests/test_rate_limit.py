@@ -14,15 +14,15 @@ BAD_LOGIN = {"email": "nobody@example.com", "password": "wrong-password-123"}
 
 def _forced_settings(**overrides) -> Settings:
     real = get_settings()
-    base = dict(
-        environment="test",
-        database_url=real.database_url,
-        jwt_secret=real.jwt_secret,
-        rate_limit_enabled=True,
-        rate_limit_login_per_minute=3,
-        rate_limit_ai_per_minute=2,
-        rate_limit_trusted_proxies="",
-    )
+    base = {
+        "environment": "test",
+        "database_url": real.database_url,
+        "jwt_secret": real.jwt_secret,
+        "rate_limit_enabled": True,
+        "rate_limit_login_per_minute": 3,
+        "rate_limit_ai_per_minute": 2,
+        "rate_limit_trusted_proxies": "",
+    }
     base.update(overrides)
     return Settings(**base)
 

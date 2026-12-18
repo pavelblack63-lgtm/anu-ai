@@ -1,19 +1,14 @@
+"""REST API для управления часовой генерацией постов."""
+
 from __future__ import annotations
 
-"""REST API для управления часовой генерацией постов."""
 from datetime import timedelta
-
-
-import asyncio
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.deps import get_session, require_owner
-from app.db.session import dispose_engine, get_session_factory
+from app.api.deps import require_owner
 from app.domain.models import User
 from app.workers.celery_app import celery_app
 
@@ -60,14 +55,19 @@ async def trigger_hourly_generation(
     return {
         "task_id": result.id,
         "status": "sent",
-        "message": "Задача генерации отправлена в очередь. Проверьте статус через /status или логи worker.",
+        "message": (
+            "Задача генерации отправлена в очередь. "
+            "Проверьте статус через /status или логи worker."
+        ),
     }
 
 
 @router.get("/templates", summary="Список шаблонов")
 async def list_templates() -> list[dict[str, Any]]:
     """Возвращает список доступных шаблонов с их конфигурацией."""
-    templates_dir = Path(__file__).resolve().parents[3] / "templates" / "hourly_posts"
+    templates_dir = (
+        Path(__file__).resolve().parents[3] / "templates" / "hourly_posts"
+    )
     templates = []
     for path in templates_dir.glob("*.json"):
         try:
@@ -85,13 +85,15 @@ async def test_template(
     _: User = Depends(require_owner),
 ) -> dict[str, Any]:
     """Тестово рендерит шаблон без сохранения в БД."""
-    templates_dir = Path(__file__).resolve().parents[3] / "templates" / "hourly_posts"
+    templates_dir = (
+        Path(__file__).resolve().parents[3] / "templates" / "hourly_posts"
+    )
     path = templates_dir / f"{template_id}.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Шаблон не найден")
 
-    import json
     from datetime import UTC, datetime
+
     from app.services.hourly_post_generator import HourlyTemplate
 
     template = HourlyTemplate.from_file(path)

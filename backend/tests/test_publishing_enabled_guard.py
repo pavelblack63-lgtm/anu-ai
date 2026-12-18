@@ -48,14 +48,14 @@ class FakePublisher:
 
 def _forced_settings(**overrides) -> Settings:
     real = get_settings()
-    base = dict(
-        environment="test",
-        database_url=real.database_url,
-        jwt_secret=real.jwt_secret,
-        telegram_publish_token=DB_TOKEN,
-        telegram_publish_channel=DB_CHANNEL,
-        publishing_enabled=True,
-    )
+    base = {
+        "environment": "test",
+        "database_url": real.database_url,
+        "jwt_secret": real.jwt_secret,
+        "telegram_publish_token": DB_TOKEN,
+        "telegram_publish_channel": DB_CHANNEL,
+        "publishing_enabled": True,
+    }
     base.update(overrides)
     return Settings(**base)
 
@@ -109,7 +109,7 @@ def _patch_all_settings(monkeypatch, forced: Settings) -> None:
     from app.services import app_settings as app_settings_service
     from app.services import publishing as publishing_service
 
-    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced)
+    monkeypatch.setattr(publishing_routes, "get_settings", lambda: forced, raising=False)
     monkeypatch.setattr(app_settings_service, "get_settings", lambda: forced)
     monkeypatch.setattr(publishing_service, "get_settings", lambda: forced)
     monkeypatch.setattr("app.core.config.get_settings", lambda: forced)
