@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/card";
 import { apiRequest } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
+import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
 import type {
   Channel,
@@ -35,6 +36,8 @@ function Flag({ ok, label }: { ok: boolean; label: string }) {
 export function SettingsPage() {
   const theme = useThemeStore((state) => state.theme);
   const toggleTheme = useThemeStore((state) => state.toggle);
+  const user = useAuthStore((state) => state.user);
+  const isOwner = Boolean(user?.roles.includes("OWNER"));
 
   const settings = useQuery({
     queryKey: ["public-settings"],
@@ -158,9 +161,22 @@ export function SettingsPage() {
 
         <AiProvidersCard />
 
-        <TelegramBotCard />
+        {isOwner ? (
+          <>
+            <TelegramBotCard />
 
-        <PublishingCard />
+            <PublishingCard />
+          </>
+        ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle>Telegram-бот и публикация</CardTitle>
+              <CardDescription>
+                Диагностика и настройки доступны только владельцу (OWNER).
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>

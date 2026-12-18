@@ -411,14 +411,14 @@ async def test_api_status_and_me(db_session, api_client, bot_overrides) -> None:
     post = await _post_in_review(db_session, (await _channel(db_session)).id)
     await db_session.commit()
 
-    resp = await api_client.get("/api/v1/telegram/status")
+    headers = {"Authorization": f"Bearer {_owner_token(owner)}"}
+    resp = await api_client.get("/api/v1/telegram/status", headers=headers)
     assert resp.status_code == 200
     status = resp.json()
     assert status["configured"] is True
     assert status["owner_configured"] is True
     assert status["webhook_secret_configured"] is True
 
-    headers = {"Authorization": f"Bearer {_owner_token(owner)}"}
     resp = await api_client.get("/api/v1/telegram/me", headers=headers)
     assert resp.status_code == 200
     assert resp.json()["username"] == "manu_bot"

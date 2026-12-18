@@ -46,8 +46,9 @@ def _bot_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
-@router.get("/status", response_model=TelegramStatusOut, summary="Статус бота")
+@router.get("/status", response_model=TelegramStatusOut, summary="Статус бота (OWNER)")
 async def bot_status(
+    _: User = Depends(require_owner),
     session: AsyncSession = Depends(get_session),
     bot: TelegramBot | None = Depends(get_telegram_bot_adapter),
 ) -> TelegramStatusOut:

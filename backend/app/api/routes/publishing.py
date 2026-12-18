@@ -56,11 +56,11 @@ def _map_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
-@router.get("/status", response_model=PublishingStatusOut, summary="Статус публикации")
+@router.get("/status", response_model=PublishingStatusOut, summary="Статус публикации (OWNER)")
 async def publishing_status(
+    _: User = Depends(require_owner),
     session: AsyncSession = Depends(get_session),
 ) -> PublishingStatusOut:
-    settings = get_settings()
     resolved = await AppSettingsService(session).publishing()
     return PublishingStatusOut(
         configured=resolved.ready,

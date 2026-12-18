@@ -133,7 +133,7 @@ async def test_owner_saves_bot_and_status_reflects(api_client, db_session):
     assert body["source"] == "database"
     assert BOT_TOKEN not in saved.text
 
-    status = (await api_client.get("/api/v1/telegram/status")).json()
+    status = (await api_client.get("/api/v1/telegram/status", headers=headers)).json()
     assert status["owner_configured"] is True
     assert status["owner_user_id"] == 555
     assert status["bot_token_hint"] == "…3456"
@@ -155,7 +155,7 @@ async def test_owner_saves_publishing(api_client, db_session):
     assert body["channel"] == "@manustylist"
     assert body["token_hint"] == "…4567"
 
-    status = (await api_client.get("/api/v1/publishing/status")).json()
+    status = (await api_client.get("/api/v1/publishing/status", headers=headers)).json()
     assert status["token_configured"] is True
     assert status["channel"] == "@manustylist"
 
@@ -189,7 +189,7 @@ async def test_telegram_test_endpoint_success(api_client, db_session, monkeypatc
     assert "manu_editor_bot" in body["detail"]
 
     # @username подхватился автоматически
-    status = (await api_client.get("/api/v1/telegram/status")).json()
+    status = (await api_client.get("/api/v1/telegram/status", headers=headers)).json()
     assert status["bot_username"] == "manu_editor_bot"
 
 
