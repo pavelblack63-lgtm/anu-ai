@@ -124,10 +124,16 @@ class PublishingSettings:
     token_hint: str | None = None
     channel: str | None = None
     source: str = "none"
+    enabled: bool = True
 
     @property
     def configured(self) -> bool:
         return bool(self.token and self.channel)
+
+    @property
+    def ready(self) -> bool:
+        """Единый runtime-признак: флаг включён и заданы токен и канал."""
+        return bool(self.enabled and self.token and self.channel)
 
 
 @dataclass
@@ -335,6 +341,7 @@ class AppSettingsService:
             token_hint=_hint(token),
             channel=channel or None,
             source=source,
+            enabled=bool(settings.publishing_enabled),
         )
 
     async def save_telegram(

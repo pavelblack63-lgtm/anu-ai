@@ -31,18 +31,14 @@ from app.services.publishing import (
 router = APIRouter(prefix="/publishing", tags=["publishing"])
 
 
-def _service(
+async def _service(
     session: AsyncSession,
     publisher: TelegramPublisher | None,
     storage: LocalStorageAdapter,
 ) -> PublishingService:
-    settings = get_settings()
-    return PublishingService(
-        session,
-        publisher,
-        storage,
-        settings.telegram_publish_channel or None,
-    )
+    """Единый runtime-источник канала: AppSettingsService (БД → .env)."""
+    resolved = await AppSettingsService(session).publishing()
+    return PublishingService(session, publisher, storage, resolved.channel)
 
 
 def _map_error(exc: Exception) -> HTTPException:
@@ -67,7 +63,7 @@ async def publishing_status(
     settings = get_settings()
     resolved = await AppSettingsService(session).publishing()
     return PublishingStatusOut(
-        configured=bool(settings.publishing_enabled and resolved.configured),
+        configured=resolved.ready,
         token_configured=bool(resolved.token),
         channel_configured=bool(resolved.channel),
         token_hint=resolved.token_hint,
@@ -97,7 +93,7 @@ async def publish_post(
       * 502 — определённый отказ Telegram (job failed);
       * 503 — не настроен токен/канал.
     """
-    service = _service(session, publisher, storage)
+    service = await _service(session, publisher, storage)
     try:
         job = await service.publish(post_id)
     except PublishFailed as exc:
@@ -137,7 +133,7 @@ async def list_jobs(
     offset: int = Query(default=0, ge=0),
     session: AsyncSession = Depends(get_session),
 ) -> list[PublishJobOut]:
-    service = _service(session, None, get_storage_adapter())
+    service = await _service(session, None, get_storage_adapter())
     jobs = await service.list_jobs(
         post_id=post_id,
         status_filter=status_filter,
@@ -149,7 +145,7 @@ async def list_jobs(
 
 @router.get("/jobs/{job_id}", response_model=PublishJobOut, summary="Задача публикации")
 async def get_job(job_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> PublishJobOut:
-    service = _service(session, None, get_storage_adapter())
+    service = await _service(session, None, get_storage_adapter())
     try:
         job = await service.get_job(job_id)
     except PublishingError as exc:
@@ -168,7 +164,7 @@ async def resolve_job(
     owner: User = Depends(require_owner),
     session: AsyncSession = Depends(get_session),
 ) -> PublishJobOut:
-    service = _service(session, None, get_storage_adapter())
+    service = await _service(session, None, get_storage_adapter())
     try:
         job = await service.resolve(
             job_id,

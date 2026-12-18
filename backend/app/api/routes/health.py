@@ -17,6 +17,7 @@ from app.api.deps import get_hermes_health_adapter, get_media_root, require_auth
 from app.core.config import get_settings
 from app.db.session import get_session
 from app.domain.models import PublishJob
+from app.services.app_settings import AppSettingsService
 from app.schemas.analytics import HealthDetailedOut
 from app.schemas.telegram import HealthOut
 
@@ -134,19 +135,16 @@ async def detailed_health(
         ).scalar_one()
     )
 
+    provider_settings = AppSettingsService(session)
+    telegram = await provider_settings.telegram()
+    publishing = await provider_settings.publishing()
     telegram_bot = {
         "status": "configured"
-        if settings.telegram_bot_enabled and settings.telegram_bot_token
+        if settings.telegram_bot_enabled and telegram.bot_token
         else "not_configured"
     }
     publisher = {
-        "status": "configured"
-        if (
-            settings.publishing_enabled
-            and settings.telegram_publish_token
-            and settings.telegram_publish_channel
-        )
-        else "not_configured"
+        "status": "configured" if publishing.ready else "not_configured"
     }
     llm = {
         "status": "configured"

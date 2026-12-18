@@ -64,6 +64,9 @@ async def public_settings(
 
     search = await provider_settings.image_search()
     generation = await provider_settings.image_generation()
+    # Единый источник: БД → .env (как в publishing/deps/worker)
+    telegram = await provider_settings.telegram()
+    publishing = await provider_settings.publishing()
 
     return PublicSettingsOut(
         environment=settings.environment,
@@ -72,12 +75,8 @@ async def public_settings(
         llm_configured=llm_db or bool(settings.llm_base_url and settings.llm_api_key),
         image_search_configured=search.configured,
         image_generation_configured=generation.configured,
-        telegram_bot_configured=bool(settings.telegram_bot_enabled and settings.telegram_bot_token),
-        publishing_configured=bool(
-            settings.publishing_enabled
-            and settings.telegram_publish_token
-            and settings.telegram_publish_channel
-        ),
+        telegram_bot_configured=bool(settings.telegram_bot_enabled and telegram.bot_token),
+        publishing_configured=publishing.ready,
     )
 
 

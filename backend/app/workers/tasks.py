@@ -64,7 +64,7 @@ async def _publish_due_posts() -> dict[str, Any]:
     from app.adapters.telegram.http_publisher import HttpTelegramPublisher
     from app.api.deps import get_media_root
     from app.core.config import get_settings
-    from app.db.session import dispose_engine, get_session_factory
+    from app.db.session import get_session_factory
     from app.domain.models import Post
     from app.services.app_settings import AppSettingsService
     from app.services.publishing import PublishingService
@@ -83,46 +83,43 @@ async def _publish_due_posts() -> dict[str, Any]:
 
     factory = get_session_factory()
     async with factory() as session:
-        from app.services.app_settings import AppSettingsService
+        # Единый источник настроек: AppSettingsService (БД → .env), поле за полем.
         resolved = await AppSettingsService(session).publishing()
-        publisher = HttpTelegramPublisher(resolved.token) if resolved.token and resolved.channel else None
-
-    try:
-        factory = get_session_factory()
-        async with factory() as session:
-            stmt = (
-                select(Post)
-                .where(
-                    Post.status == "SCHEDULED",
-                    Post.scheduled_at.is_not(None),
-                    Post.scheduled_at <= now,
-                )
-                .order_by(Post.scheduled_at)
+        publisher = (
+            HttpTelegramPublisher(resolved.token)
+            if resolved.ready and resolved.token
+            else None
+        )
+        stmt = (
+            select(Post)
+            .where(
+                Post.status == "SCHEDULED",
+                Post.scheduled_at.is_not(None),
+                Post.scheduled_at <= now,
             )
-            posts = (await session.execute(stmt)).scalars().all()
-            report["due"] = len(posts)
-            if not posts:
-                return report
+            .order_by(Post.scheduled_at)
+        )
+        posts = (await session.execute(stmt)).scalars().all()
+        report["due"] = len(posts)
+        if not posts:
+            return report
 
-            service = PublishingService(
-                session,
-                publisher,
-                storage,
-                settings.telegram_publish_channel or None,
-            )
-            for post in posts:
-                try:
-                    job = await service.publish(post.id)
-                except Exception as exc:  # отчёт по каждому посту, не роняем свип
-                    # Публикация не прошла: approval/идемпотентность/Telegram.
-                    # Статус не подменяем — сервис уже отразил его честно.
-                    logger.warning("publish_due_posts: post %s не опубликован: %s", post.id, exc)
-                    report["failed"][str(post.id)] = f"{type(exc).__name__}: {exc}"
-                    await session.rollback()
-                else:
-                    report["published"].append({"post_id": str(post.id), "job": job.status})
-    finally:
-        # Don't dispose engine here - let the worker manage the engine lifecycle
-        pass
+        service = PublishingService(
+            session,
+            publisher,
+            storage,
+            resolved.channel,
+        )
+        for post in posts:
+            try:
+                job = await service.publish(post.id)
+            except Exception as exc:  # отчёт по каждому посту, не роняем свип
+                # Публикация не прошла: approval/идемпотентность/Telegram.
+                # Статус не подменяем — сервис уже отразил его честно.
+                logger.warning("publish_due_posts: post %s не опубликован: %s", post.id, exc)
+                report["failed"][str(post.id)] = f"{type(exc).__name__}: {exc}"
+                await session.rollback()
+            else:
+                report["published"].append({"post_id": str(post.id), "job": job.status})
 
     return report

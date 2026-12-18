@@ -179,7 +179,7 @@ async def get_telegram_publisher(
     from app.services.app_settings import AppSettingsService
 
     resolved = await AppSettingsService(session).publishing()
-    if not get_settings().publishing_enabled or not resolved.token or not resolved.channel:
+    if not resolved.ready or not resolved.token:
         return None
     adapter = _TELEGRAM_PUBLISHERS.get(resolved.token)
     if adapter is None:
