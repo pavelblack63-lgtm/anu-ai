@@ -17,7 +17,7 @@
 | Ошибки адаптеров | `app/adapters/errors.py` | единая иерархия |
 | Роли и маршрутизация | `app/agents/roles.py` | 11 ролей, `TASK_ROLE`, ADR-006 |
 | `Orchestrator` | `app/agents/orchestrator.py` | Hermes → fallback LLM, JSON-разбор |
-| Промпты ролей | `prompts/<role>/system.md` | инструкции и ограничения |
+| Промпты ролей | `prompts/<role>/system.md` | канонический и единственный источник инструкций роли (плоские копии `prompts/*.md` удалены на этапе 8 аудита) |
 | LLM-классификация | `app/services/channel_analysis.py` | `classify_messages_llm` |
 | Генератор идей | `app/services/idea_generator.py` | идеи на истории канала |
 | База знаний | `app/services/knowledge.py` | чанки, эмбеддинги, cosine-поиск |
