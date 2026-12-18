@@ -21,6 +21,9 @@ from tests.paths import PGDATA, TEST_DB
 # --- Окружение до импорта приложения ------------------------------------
 os.environ["ENVIRONMENT"] = "test"
 os.environ["DATABASE_URL"] = "postgresql+asyncpg://postgres@/manu_test?host=/tmp/manu-pgdata"
+# Тестовый SECRET_KEY для шифрования настроек (Fernet выводится из SECRET_KEY);
+# в CI .env отсутствует, без значения падают тесты app_settings/model_configs.
+os.environ.setdefault("SECRET_KEY", "test-secret-key-for-settings-not-for-prod-0123456789")
 # Секрет для тестовых JWT (не production), достаточной длины для HS256
 os.environ.setdefault("JWT_SECRET", "test-secret-not-for-production-0123456789abcdef")
 os.environ.setdefault("AUTH_REQUIRED", "false")
