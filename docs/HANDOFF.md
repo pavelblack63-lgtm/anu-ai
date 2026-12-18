@@ -1,6 +1,9 @@
 # HANDOFF — состояние проекта MANU AI
 
 Обновлено: 2026-12-04 19:07 UTC. Файл для передачи контекста следующей модели/сессии.
+
+> Обновление 2026-12-18: пройдены этапы 0–11 AUDIT_AND_FIX.md — см. `docs/AUDIT_FIX_REPORT.md`
+> (Hermes API server, outbox уведомлений, rate limiting, отзыв JWT, CI, и т.д.).
 Правила проекта — `AGENTS.md` (читать первым). Схема развёртывания — `docs/DEPLOYMENT.md` §12.
 
 ## Где что лежит
@@ -20,7 +23,7 @@
 ```bash
 curl -s localhost:8000/api/v1/health          # {"status":"ok","database":"ok"}
 curl -s localhost:8000/api/v1/settings/public # флаги конфигурации
-cd /opt/anu-ai/backend && sudo .venv/bin/python -m pytest -q   # 273 passed, 26 skipped
+cd /opt/anu-ai/backend && sudo .venv/bin/python -m pytest -q   # 370 passed, 26 skipped
 sudo docker ps --format '{{.Names}}\t{{.Status}}'
 sudo docker logs manu-backend --since 5m
 ```
