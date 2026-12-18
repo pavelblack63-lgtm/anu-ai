@@ -21,7 +21,7 @@ PostgreSQL 18 + pgvector в `backend/.venv`, frontend — Node 22 / vitest.
 | 11 | Семантика logout определена и протестирована | PASS | `POST /auth/logout` кладёт `jti` в denylist до `exp` (Redis TTL, in-process fallback); `app/core/token_revocation.py`; `tests/test_token_revocation.py` (8 тестов, включая повторный login после logout) |
 | 12 | Для каждой роли существует однозначный канонический prompt | PASS | 11 ролей → `prompts/<role>/system.md`; плоские дубли удалены; `tests/test_prompts.py` (все роли, канонический файл, отсутствие дублей, fallback) |
 | 13 | Документация Telegram-архива соответствует реальному процессу | PASS | `docs/TELEGRAM_ARCHIVE.md`; `tests/test_import_sample_archive.py` (7 тестов на синтетическом `tests/fixtures/sample_export.json`, идемпотентность, `.gitignore`) |
-| 14 | CI запускает реальные тесты | **BLOCKED (частично)** | Workflow валиден (`docs/ci-workflow.yml`: backend — `ruff check .`, `pytest -q`; frontend — `npm test`, `tsc --noEmit`, `vite build`; без секретов и Telegram), но в GitHub не активирован: `.github/workflows/ci.yml` не запушен, потому что OAuth-токен устройства выдан со scope `repo, gist, read:org` без `workflow`. Включение: токен со scope `workflow` → `cp docs/ci-workflow.yml .github/workflows/ci.yml && git commit && git push`. Те же команды прогнаны локально вручную (см. ниже) |
+| 14 | CI запускает реальные тесты | PASS | `.github/workflows/ci.yml` активен; прогон [50288391815](https://github.com/pavelblack63-lgtm/anu-ai/actions/runs/50288391815) на `0dfe1c5`: backend (ruff + pytest на embedded PostgreSQL) и frontend (vitest + tsc + vite build) — success; по пути исправлены `f3c9892` (filterwarnings starlette 0.41.3) и `0dfe1c5` (тестовый SECRET_KEY в conftest) |
 | 15 | GAP-ANALYSIS актуален для текущего commit | PASS | Обновлён: 377 passed / 26 skipped, HEAD `46919d5`, перечень коммитов после этапа 10; исторический снимок от 29.11 помечен как исторический |
 | 16 | Полный доступный набор тестов проходит | PASS | `ruff check .` → `All checks passed!`; `pytest -q` → **377 passed, 26 skipped**; frontend `npm test` → 8 passed, `tsc --noEmit` и `vite build` — ok (Docker-сборка) |
 | 17 | Нет незапланированных изменений API, БД, бизнес-логики или UI | PASS | Схема: только новые таблицы `notification_outbox` (`b4e6c2f8d1a3`) и `content_plan_items` (`d6e9f2a4b7c1`), старые миграции не трогались; API — только новые endpoints (`/content-plan`, `/content-plan/proportions`); UI — новые страницы, существующие не переработаны; prompt-тексты и Brand Voice не менялись |
@@ -42,7 +42,7 @@ PostgreSQL 18 + pgvector в `backend/.venv`, frontend — Node 22 / vitest.
 | 7. JWT logout | PASS | `jti` denylist до `exp`, `test_token_revocation.py` |
 | 8. Канонические prompts | PASS | 11 ролей → `prompts/<role>/system.md`, `test_prompts.py` |
 | 9. Документация архива | PASS | `docs/TELEGRAM_ARCHIVE.md`, `test_import_sample_archive.py` |
-| 10. CI и GAP-ANALYSIS | **PARTIAL/BLOCKED** | workflow валиден в `docs/ci-workflow.yml`, активация в GitHub требует scope `workflow`; GAP актуализирован |
+| 10. CI и GAP-ANALYSIS | PASS | `.github/workflows/ci.yml`, зелёный прогон 50288391815 на `0dfe1c5`; GAP актуализирован |
 | 11. Сквозная регрессия | PASS | A — `test_auth.py` + живой login/logout; B — `test_notification_outbox.py`, `test_posts.py`; C — живая публикация `t.me/manustylist/3313` + `test_e2e_flow.py`; D — `test_worker_skips_due_posts_when_flag_off`; E — `test_adapters.py` + живой `/hermes/health`; F — `test_rate_limit.py` (включая окно восстановления) |
 
 ## Что сделано в ходе этой перепроверки
@@ -56,7 +56,6 @@ PostgreSQL 18 + pgvector в `backend/.venv`, frontend — Node 22 / vitest.
 
 ## Ограничения (остаются)
 
-- CI в GitHub не запущен (нет scope `workflow` у токена) — единственный незакрытый критерий §8.
 - 26 skipped-тестов требуют приватный `data/import/source/result.json` (2537 сообщений).
 - Rate limiting и denylist `jti` при недоступном Redis деградируют в in-process (WARNING в лог):
   при одном процессе API поведение эквивалентно, при нескольких — лимиты раздельные.

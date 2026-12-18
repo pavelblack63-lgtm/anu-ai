@@ -127,14 +127,14 @@
 
 ## Этап 10 — CI и GAP-ANALYSIS
 
-**Статус:** PARTIAL (BLOCKED на активации в GitHub) — коммит `c0255b6` (после
-перезаписи истории `filter-branch` — `7e3104a`). Workflow подготовлен и валиден,
-но критерий «CI запускается на тестовом PR/ветке» не подтверждён: `.github/workflows/ci.yml`
-нельзя запушить OAuth-токеном без scope `workflow` (см. «Повторная проверка» ниже).
+**Статус:** PASS — workflow активирован (`4c7e0ca`), прогон
+[50288391815](https://github.com/pavelblack63-lgtm/anu-ai/actions/runs/50288391815) на `0dfe1c5`:
+backend (ruff + pytest) и frontend (vitest + tsc + vite build) — success.
+До этого workflow лежал в `docs/ci-workflow.yml` (OAuth-токен без scope `workflow`);
+по ходу активации исправлено: `f3c9892` (убран несовместимый filterwarnings starlette),
+`0dfe1c5` (тестовый SECRET_KEY в conftest — в CI нет `.env`).
 
-- CI-workflow хранится в `docs/ci-workflow.yml`: GitHub отклоняет push
-  `.github/workflows/*` с текущим OAuth-токеном (нет scope `workflow`).
-  Включение: `cp docs/ci-workflow.yml .github/workflows/ci.yml && git commit && git push`.
+- Active workflow: `.github/workflows/ci.yml` (копия `docs/ci-workflow.yml`).
   Шаги: backend (Python 3.12, `ruff check`, `pytest` на встраиваемом
   PostgreSQL+pgvector) и frontend (Node 22, `npm ci`, `npm test`, `tsc --noEmit`,
   `vite build`); без секретов и без вызовов Telegram API.
