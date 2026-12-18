@@ -157,9 +157,10 @@
   (встраиваемый PostgreSQL 18 + pgvector; пропущены тесты, требующие приватный
   архив `result.json` на 2537 сообщений)
 - `cd frontend && npm run typecheck && npm run build` → ok (проверяется в Docker-сборке и в CI)
-- CI: `.github/workflows/ci.yml` — на push в `master`/`main` и pull request:
-  backend (`ruff check`, `pytest`), frontend (`npm ci`, `typecheck`, `build`);
-  без production-секретов и без вызовов Telegram API
+- CI: workflow лежит в `docs/ci-workflow.yml` (push `.github/workflows/*` требует
+  у OAuth-токена scope `workflow`); включение — `cp docs/ci-workflow.yml
+  .github/workflows/ci.yml && git commit && git push`: backend (`ruff check`, `pytest`),
+  frontend (`npm test`, `typecheck`, `build`); без секретов и вызовов Telegram API
 
 **Что исправлено по этапам:**
 

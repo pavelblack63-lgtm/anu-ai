@@ -129,9 +129,12 @@
 
 **Статус:** PASS — коммит `01d5269`
 
-- `.github/workflows/ci.yml`: backend (Python 3.12, `ruff check`, `pytest` на
-  встраиваемом PostgreSQL+pgvector) и frontend (Node 22, `npm ci`,
-  `tsc --noEmit`, `vite build`); без секретов и без вызовов Telegram API.
+- CI-workflow хранится в `docs/ci-workflow.yml`: GitHub отклоняет push
+  `.github/workflows/*` с текущим OAuth-токеном (нет scope `workflow`).
+  Включение: `cp docs/ci-workflow.yml .github/workflows/ci.yml && git commit && git push`.
+  Шаги: backend (Python 3.12, `ruff check`, `pytest` на встраиваемом
+  PostgreSQL+pgvector) и frontend (Node 22, `npm ci`, `npm test`, `tsc --noEmit`,
+  `vite build`); без секретов и без вызовов Telegram API.
 - `docs/GAP-ANALYSIS.md`: исторический снимок помечен как исторический,
   добавлен раздел «Актуализация — 2026-12-18».
 - Ruff: все 65 замечаний устранены.
