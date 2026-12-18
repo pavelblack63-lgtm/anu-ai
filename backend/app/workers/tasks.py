@@ -71,7 +71,7 @@ async def _publish_due_posts() -> dict[str, Any]:
 
     settings = get_settings()
     now = datetime.now(UTC)
-    report: dict[str, Any] = {"due": 0, "published": [], "failed": {}}
+    report: dict[str, Any] = {"due": 0, "published": [], "failed": {}, "skipped": []}
 
     # Создаём storage вручную (вне FastAPI DI)
     allowed = {item.strip() for item in settings.media_allowed_mime.split(",")}
@@ -102,6 +102,20 @@ async def _publish_due_posts() -> dict[str, Any]:
         posts = (await session.execute(stmt)).scalars().all()
         report["due"] = len(posts)
         if not posts:
+            return report
+
+        # Флаг читается здесь, в момент выполнения задачи: посты, поставленные
+        # в очередь при включённом флаге, при выключенном не публикуются.
+        if not resolved.ready:
+            report["skipped"] = [str(post.id) for post in posts]
+            logger.warning(
+                "publish_due_posts: пропуск — публикация не готова "
+                "(enabled=%s, token=%s, channel=%s, due=%d)",
+                resolved.enabled,
+                bool(resolved.token),
+                bool(resolved.channel),
+                len(posts),
+            )
             return report
 
         service = PublishingService(

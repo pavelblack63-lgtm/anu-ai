@@ -36,6 +36,7 @@ from app.adapters.errors import (
 )
 from app.adapters.storage.base import StorageAdapter
 from app.adapters.telegram.publisher import TelegramPublisher
+from app.core.config import get_settings
 from app.domain.models import MediaAsset, PublishJob
 from app.services.media_library import MediaLibraryService
 from app.services.posts import PostService, PublishBlocked
@@ -85,6 +86,10 @@ class PublishingService:
     # --- Публикация -----------------------------------------------------
 
     async def publish(self, post_id: uuid.UUID) -> PublishJob:
+        # Единый guard перед отправкой: флаг читается в момент выполнения,
+        # а не только при постановке в очередь.
+        if not get_settings().publishing_enabled:
+            raise PublisherNotConfigured("Публикация отключена (publishing_enabled=false)")
         if self.publisher is None or not self.channel_target:
             raise PublisherNotConfigured("Публикация не настроена (токен/канал)")
 

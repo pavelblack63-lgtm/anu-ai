@@ -320,7 +320,7 @@ async def test_worker_publish_due_without_token_or_channel_does_not_send(
 
     assert report["due"] == 1
     assert report["published"] == []
-    assert str(post.id) in report["failed"]
+    assert report["skipped"] == [str(post.id)]
     assert publisher.calls == []
     # Задача публикации не создавалась — отправки не было
     job = await db_session.scalar(select(PublishJob).where(PublishJob.post_id == post.id))
