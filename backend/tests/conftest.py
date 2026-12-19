@@ -130,6 +130,7 @@ async def _engine_cleanup() -> AsyncIterator[None]:
             PublishJob,
             ResearchClaim,
             ResearchSource,
+            RevokedAccessToken,
             Role,
             Rubric,
             TelegramApprovalMessage,
@@ -140,6 +141,7 @@ async def _engine_cleanup() -> AsyncIterator[None]:
         async with db_session.get_session_factory()() as s:
             for model in (
                 AppSetting,
+                RevokedAccessToken,
                 ResearchClaim,
                 ResearchSource,
                 PublishJob,
@@ -176,13 +178,15 @@ async def _engine_cleanup() -> AsyncIterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_token_revocation(monkeypatch):
-    """Denylist отозванных jti — в памяти процесса, без реального Redis."""
+def _no_legacy_redis(monkeypatch):
+    """Для отзыва проверяем реальный PostgreSQL, не подключаем внешний Redis."""
+    from unittest.mock import AsyncMock
+
     from app.core import token_revocation
 
-    store = token_revocation.TokenRevocationStore("")
-    monkeypatch.setattr(token_revocation, "get_token_revocation", lambda: store)
-    yield store
+    legacy_lookup = token_revocation._legacy_is_revoked
+    monkeypatch.setattr(token_revocation, "_legacy_is_revoked", AsyncMock(return_value=False))
+    return legacy_lookup
 
 
 @pytest.fixture

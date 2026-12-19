@@ -7,11 +7,14 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
 import pytest
 from sqlalchemy import select
 
+from app.adapters.errors import AdapterUnavailable, AdapterUncertain
 from app.domain.models import (
     Channel,
     NotificationOutbox,
@@ -187,7 +190,7 @@ async def test_telegram_error_keeps_event_for_retry(db_session, fake_bot) -> Non
     await PostService(db_session).submit(post.id)
     await db_session.commit()
 
-    fake_bot.error = RuntimeError("telegram unavailable")
+    fake_bot.error = AdapterUnavailable("telegram unavailable")
     report = await _deliver_notification_outbox()
 
     assert report["retry"] == 1
@@ -195,7 +198,7 @@ async def test_telegram_error_keeps_event_for_retry(db_session, fake_bot) -> Non
     rows = await _outbox_rows(db_session, post.id)
     assert rows[0].status == "pending"
     assert rows[0].attempts == 1
-    assert "telegram unavailable" in (rows[0].last_error or "")
+    assert rows[0].last_error == "AdapterUnavailable"
 
     # Telegram восстановился — событие доставлено повторной попыткой
     fake_bot.error = None
@@ -203,7 +206,7 @@ async def test_telegram_error_keeps_event_for_retry(db_session, fake_bot) -> Non
     assert report["sent"] == 1
     rows = await _outbox_rows(db_session, post.id)
     assert rows[0].status == "sent"
-    assert rows[0].attempts == 1
+    assert rows[0].attempts == 2
 
 
 async def test_event_failed_after_max_attempts(db_session, fake_bot) -> None:
@@ -213,7 +216,7 @@ async def test_event_failed_after_max_attempts(db_session, fake_bot) -> None:
     await PostService(db_session).submit(post.id)
     await db_session.commit()
 
-    fake_bot.error = RuntimeError("down")
+    fake_bot.error = AdapterUnavailable("down")
     for _ in range(5):
         await _deliver_notification_outbox()
 
@@ -257,3 +260,67 @@ async def test_stale_event_not_delivered(db_session, fake_bot) -> None:
     rows = await _outbox_rows(db_session, post.id)
     assert rows[0].status == "failed"
     assert "stale" in (rows[0].last_error or "")
+
+
+async def test_two_workers_claim_one_review_event(db_session, fake_bot, monkeypatch) -> None:
+    first_send = asyncio.Event()
+    release = asyncio.Event()
+    saved_send = fake_bot.send_message
+
+    async def hold_first_send(self, *args, **kwargs):
+        message = await saved_send(self, *args, **kwargs)
+        first_send.set()
+        await release.wait()
+        return message
+
+    monkeypatch.setattr(fake_bot, "send_message", hold_first_send)
+    channel = await _channel(db_session)
+    await _prepare_telegram(db_session)
+    post = await _draft(db_session, channel.id)
+    await PostService(db_session).submit(post.id)
+    await db_session.commit()
+
+    worker = asyncio.create_task(_deliver_notification_outbox())
+    try:
+        await asyncio.wait_for(first_send.wait(), timeout=5)
+        other = await asyncio.wait_for(_deliver_notification_outbox(), timeout=5)
+        assert other["sent"] == 0
+    finally:
+        release.set()
+        first = await asyncio.wait_for(worker, timeout=5)
+    assert first["sent"] == 1
+    assert len(fake_bot.sent) == 1
+
+
+async def test_indeterminate_send_never_retries(db_session, fake_bot) -> None:
+    channel = await _channel(db_session)
+    await _prepare_telegram(db_session)
+    post = await _draft(db_session, channel.id)
+    await PostService(db_session).submit(post.id)
+    await db_session.commit()
+
+    fake_bot.error = AdapterUncertain("No confirmation")
+    assert (await _deliver_notification_outbox())["needs_review"] == 1
+    fake_bot.error = None
+    assert (await _deliver_notification_outbox())["sent"] == 0
+    assert fake_bot.sent == []
+    row, = await _outbox_rows(db_session, post.id)
+    assert row.status == "needs_review"
+    assert row.attempts == 1
+
+
+async def test_interrupted_claim_requires_manual_review(db_session, fake_bot) -> None:
+    channel = await _channel(db_session)
+    await _prepare_telegram(db_session)
+    post = await _draft(db_session, channel.id)
+    await PostService(db_session).submit(post.id)
+    row, = await _outbox_rows(db_session, post.id)
+    row.status = "sending"
+    row.updated_at = datetime.now(UTC) - timedelta(minutes=11)
+    await db_session.commit()
+
+    report = await _deliver_notification_outbox()
+    assert report["needs_review"] == 1
+    assert fake_bot.sent == []
+    row, = await _outbox_rows(db_session, post.id)
+    assert row.status == "needs_review"

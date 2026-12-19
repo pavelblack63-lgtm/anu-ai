@@ -324,7 +324,7 @@ async def _resolve_user(
         raise _UNAUTHORIZED from exc
 
     # Отозванный (logout) токен недействителен до истечения срока (Этап 7)
-    if claims.jti and await token_revocation.get_token_revocation().is_revoked(claims.jti):
+    if not claims.jti or await token_revocation.is_revoked(session, claims.jti):
         raise _UNAUTHORIZED
 
     user = await session.scalar(select(User).where(User.id == claims.user_id))

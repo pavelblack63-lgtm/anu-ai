@@ -379,6 +379,11 @@ async def test_api_notify_and_webhook_approve(db_session, api_client, bot_overri
     assert body["status"] == "pending"
     assert "callback_token" not in body
 
+    duplicate = await api_client.post(f"/api/v1/telegram/notify/{post.id}", headers=headers)
+    assert duplicate.status_code == 201
+    assert duplicate.json()["id"] == body["id"]
+    assert len(bot_overrides.sent) == 1
+
     callback_token = _token_from_bot(bot_overrides)
 
     # Неверный секрет

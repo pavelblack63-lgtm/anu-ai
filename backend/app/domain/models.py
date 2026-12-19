@@ -83,6 +83,17 @@ class User(Base, TimestampMixin):
     roles: Mapped[list[Role]] = relationship(secondary="user_roles", back_populates="users")
 
 
+class RevokedAccessToken(Base):
+    """Отозванный access-токен: только идентификатор и время истечения."""
+
+    __tablename__ = "revoked_access_tokens"
+
+    jti: Mapped[str] = mapped_column(Text(), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=False
+    )
+
+
 class UserRole(Base):
     """Связь пользователь ↔ роль."""
 
@@ -808,7 +819,7 @@ class NotificationOutbox(Base, TimestampMixin):
 
     Строка создаётся в той же транзакции, что и перевод поста в IN_REVIEW;
     отправку в Telegram выполняет отдельный воркер строго после commit.
-    Статусы: pending → sent (Telegram вернул message_id) | failed.
+    Статусы: pending → sending → sent | failed | needs_review.
     """
 
     __tablename__ = "notification_outbox"
@@ -827,7 +838,7 @@ class NotificationOutbox(Base, TimestampMixin):
     )
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     can_approve: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    # pending | sent | failed
+    # pending | sending | sent | failed | needs_review
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(Text)

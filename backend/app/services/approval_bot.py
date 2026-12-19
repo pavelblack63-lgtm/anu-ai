@@ -23,11 +23,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.errors import AdapterError
+from app.adapters.errors import AdapterError, AdapterUncertain
 from app.adapters.telegram.base import TelegramBot
 from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
 from app.services.auth import get_user_roles, write_audit
-from app.services.posts import PostError, PostNotFound, PostService
+from app.services.posts import PostError, PostNotFound, PostService, PostStateError
 
 MAX_TEXT = 3800
 MAX_CONTENT = 900
@@ -90,6 +90,7 @@ class ApprovalBotService:
         chat_id: int,
         dashboard_url: str,
         allow_approve: bool = True,
+        expected_version_id: uuid.UUID | None = None,
     ) -> TelegramApprovalMessage:
         if self.bot is None:
             raise BotNotConfigured("Telegram Bot токен не настроен")
@@ -102,16 +103,22 @@ class ApprovalBotService:
         if post.status != "IN_REVIEW":
             raise PostError(f"Уведомление отправляется для IN_REVIEW, а не {post.status}")
 
+        if expected_version_id is not None and version.id != expected_version_id:
+            raise PostStateError("Версия публикации изменилась")
+
         token = secrets.token_urlsafe(32)
         text = self._notification_text(post, version, dashboard_url)
         keyboard = self._keyboard(token, dashboard_url, allow_approve=allow_approve)
 
         message = await self.bot.send_message(chat_id, text, reply_markup=keyboard)
+        message_id = message.get("message_id")
+        if type(message_id) is not int or message_id <= 0:
+            raise AdapterUncertain("Telegram не подтвердил message_id")
         row = TelegramApprovalMessage(
             post_id=post.id,
             post_version_id=version.id,
             chat_id=chat_id,
-            message_id=message.get("message_id"),
+            message_id=message_id,
             callback_token=token,
             status="pending",
         )

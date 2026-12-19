@@ -290,7 +290,11 @@ class PostService:
     # --- Жизненный цикл -------------------------------------------------
 
     async def submit(self, post_id: uuid.UUID) -> Post:
-        post = await self.get(post_id)
+        post = await self.session.scalar(
+            select(Post).where(Post.id == post_id).with_for_update()
+        )
+        if post is None:
+            raise PostNotFound("Публикация не найдена")
         if post.status not in {DRAFT, REJECTED, IDEA, REVISION}:
             raise PostStateError(
                 f"Отправить на согласование можно из DRAFT/REJECTED/REVISION, а не {post.status}"

@@ -1,96 +1,57 @@
-"""Отзыв access-токенов после logout (Этап 7).
-
-При logout jti токена попадает в denylist до истечения его срока:
-    revoked:jti:<jti>   TTL = exp - now
-
-Сам JWT не сохраняется — только его случайный идентификатор jti.
-Хранилище — Redis (общий для процессов API). При недоступном Redis
-используется in-process набор с истечением + WARNING в лог: защита не
-отключается молча (при одном процессе API поведение эквивалентно).
-"""
+"""Долговечный отзыв access-токенов. Redis читается только для старых записей."""
 
 from __future__ import annotations
 
 import logging
-import time
+from datetime import datetime
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.domain.models import RevokedAccessToken
 
 logger = logging.getLogger("manu.token_revocation")
-
 KEY_PREFIX = "revoked:jti:"
+_legacy_client = None
 
 
-class TokenRevocationStore:
-    """Denylist jti: Redis с TTL, при недоступности — память процесса."""
+async def revoke(session: AsyncSession, jti: str, expires_at: datetime) -> None:
+    """Сохранить отзыв в транзакции logout вместе с записью аудита."""
+    await session.execute(
+        delete(RevokedAccessToken).where(RevokedAccessToken.expires_at <= func.now())
+    )
+    stmt = insert(RevokedAccessToken).values(jti=jti, expires_at=expires_at)
+    await session.execute(stmt.on_conflict_do_nothing(index_elements=[RevokedAccessToken.jti]))
 
-    def __init__(self, redis_url: str) -> None:
-        self._redis_url = (redis_url or "").strip()
-        self._client = None
-        self._memory: dict[str, float] = {}
 
-    def _redis(self):
-        if not self._redis_url:
-            raise RuntimeError("redis_url не задан")
-        if self._client is None:
+async def is_revoked(session: AsyncSession, jti: str) -> bool:
+    """Активный отзыв из PostgreSQL не зависит от Redis или процесса API."""
+    stored = await session.scalar(
+        select(RevokedAccessToken.jti).where(
+            RevokedAccessToken.jti == jti, RevokedAccessToken.expires_at > func.now()
+        )
+    )
+    return stored is not None or await _legacy_is_revoked(jti)
+
+
+async def _legacy_is_revoked(jti: str) -> bool:
+    """Сохраняет старые Redis-отзывы до их естественного истечения при обновлении."""
+    global _legacy_client
+    redis_url = get_settings().redis_url.strip()
+    if not redis_url:
+        return False
+
+    try:
+        if _legacy_client is None:
             from redis.asyncio import Redis
 
-            self._client = Redis.from_url(
-                self._redis_url,
-                socket_timeout=1.0,
-                socket_connect_timeout=1.0,
-                decode_responses=True,
+            _legacy_client = Redis.from_url(
+                redis_url, socket_timeout=0.25, socket_connect_timeout=0.25
             )
-        return self._client
-
-    async def close(self) -> None:
-        if self._client is not None:
-            try:
-                await self._client.aclose()
-            finally:
-                self._client = None
-
-    async def revoke(self, jti: str, ttl_seconds: int) -> None:
-        ttl = max(int(ttl_seconds), 1)
-        key = KEY_PREFIX + jti
-        if self._redis_url:
-            try:
-                await self._redis().set(key, "1", ex=ttl)
-                return
-            except Exception as exc:
-                logger.warning(
-                    "token_revocation: Redis недоступен (%s) — in-process denylist", exc
-                )
-        self._memory[jti] = time.monotonic() + ttl
-
-    async def is_revoked(self, jti: str) -> bool:
-        if self._redis_url:
-            try:
-                return bool(await self._redis().exists(KEY_PREFIX + jti))
-            except Exception as exc:
-                logger.warning(
-                    "token_revocation: Redis недоступен (%s) — in-process denylist", exc
-                )
-        expires_at = self._memory.get(jti)
-        if expires_at is None:
-            return False
-        if time.monotonic() >= expires_at:
-            self._memory.pop(jti, None)
-            return False
-        return True
-
-
-_store: TokenRevocationStore | None = None
-
-
-def get_token_revocation() -> TokenRevocationStore:
-    global _store
-    if _store is None:
-        from app.core.config import get_settings
-
-        _store = TokenRevocationStore(get_settings().redis_url)
-    return _store
-
-
-def reset_token_revocation() -> None:
-    """Сбросить singleton (тесты)."""
-    global _store
-    _store = None
+        return bool(await _legacy_client.exists(KEY_PREFIX + jti))
+    except Exception:
+        # Не логировать DSN/чувствительные данные из исключения клиента.
+        logger.warning("Legacy Redis denylist недоступен; отзывы PostgreSQL сохранены")
+        return False
