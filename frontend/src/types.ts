@@ -187,6 +187,8 @@ export interface DashboardSummary {
     database: string;
     hermes_enabled: boolean;
     llm_configured: boolean;
+    llm_source?: "database" | "env" | null;
+    llm_model?: string | null;
     auth_required: boolean;
   };
 }

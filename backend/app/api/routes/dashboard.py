@@ -32,6 +32,7 @@ from app.schemas.dashboard import (
     DashboardStatus,
     DashboardSummaryOut,
 )
+from app.services.model_configs import ModelConfigService
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -92,6 +93,26 @@ async def dashboard_summary(
     knowledge_docs = await _count(session, KnowledgeDocument)
     knowledge_chunks = await _count(session, KnowledgeChunk)
 
+    # Подключение не проверяем загрузкой страницы: резолвер не вызывает провайдера.
+    # text — назначение, которое runtime использует для текстового адаптера.
+    text = await ModelConfigService(session).resolve_chain("text")
+    llm_source = None
+    llm_model = None
+    if text.source == "database" and text.base_url and text.model and text.has_key:
+        llm_source, llm_model = "database", text.model
+    else:
+        # Используем ту же пару URL и ключа, что и get_llm_adapter.
+        if settings.anymodel_api_key:
+            env_base_url = settings.anymodel_base_url
+            env_key = settings.anymodel_api_key
+            env_model = settings.anymodel_text_model or settings.llm_model_text
+        else:
+            env_base_url = settings.llm_base_url
+            env_key = settings.llm_api_key
+            env_model = settings.llm_model_text
+        if env_base_url and env_key and env_model:
+            llm_source, llm_model = "env", env_model
+
     return DashboardSummaryOut(
         channel=(
             DashboardChannel(
@@ -137,7 +158,9 @@ async def dashboard_summary(
         status=DashboardStatus(
             database="ok",
             hermes_enabled=settings.hermes_enabled,
-            llm_configured=bool(settings.llm_base_url and settings.llm_api_key),
+            llm_configured=llm_source is not None,
+            llm_source=llm_source,
+            llm_model=llm_model,
             auth_required=settings.auth_required,
         ),
     )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -56,6 +57,8 @@ class DashboardStatus(BaseModel):
     database: str
     hermes_enabled: bool
     llm_configured: bool
+    llm_source: Literal["database", "env"] | None = None
+    llm_model: str | None = None
     auth_required: bool
 
 
