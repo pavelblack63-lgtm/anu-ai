@@ -149,7 +149,9 @@ async def test_full_publish_flow(db_session, api_client, monkeypatch, tmp_path) 
     # 4. OWNER одобряет
     approved = await api_client.post(f"/api/v1/posts/{post_id}/approve", headers=headers)
     assert approved.status_code == 200, approved.text
-    assert approved.json()["status"] == "APPROVED"
+    # Одобрение без времени → автослот → SCHEDULED
+    assert approved.json()["status"] == "SCHEDULED"
+    assert approved.json()["scheduled_at"] is not None
 
     # 5. Публикация — единственный путь через PublishingService
     published = await api_client.post(f"/api/v1/publishing/posts/{post_id}", headers=headers)
