@@ -190,11 +190,9 @@ class ApprovalBotService:
         if action == "approve":
             try:
                 await posts.approve(notification.post_id, user)
-                # Переводим в SCHEDULED, если есть время публикации
-                if notification.post_id:
-                    # нет scheduled_at или уже SCHEDULED — игнорируем
-                    with contextlib.suppress(PostError):
-                        await posts.mark_scheduled(notification.post_id)
+                # APPROVED → SCHEDULED: время из карточки или автослот сетки
+                with contextlib.suppress(PostError):
+                    await posts.auto_schedule_after_approval(notification.post_id)
             except PostError as exc:
                 notification.status = "expired"
                 await self.session.flush()

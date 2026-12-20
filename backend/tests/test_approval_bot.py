@@ -170,7 +170,9 @@ async def test_callback_approve_by_owner(db_session) -> None:
 
     assert result["handled"] is True
     assert result["action"] == "approve"
-    assert post.status == "APPROVED"
+    # Пост без времени получает автослот и сразу уходит в SCHEDULED
+    assert post.status == "SCHEDULED"
+    assert post.scheduled_at is not None
     approval = await db_session.scalar(
         select(Approval).where(Approval.post_id == post.id, Approval.status == "active")
     )
@@ -403,7 +405,7 @@ async def test_api_notify_and_webhook_approve(db_session, api_client, bot_overri
     post_id = post.id
     db_session.expire_all()
     stored = await db_session.scalar(select(Post).where(Post.id == post_id))
-    assert stored is not None and stored.status == "APPROVED"
+    assert stored is not None and stored.status == "SCHEDULED"
 
 
 async def test_api_status_and_me(db_session, api_client, bot_overrides) -> None:

@@ -323,7 +323,8 @@ async def test_posts_api_flow(db_session, api_client) -> None:
 
     resp = await api_client.post(f"/api/v1/posts/{post_id}/approve", headers=_auth(owner_token))
     assert resp.status_code == 200, resp.text
-    assert resp.json()["status"] == "APPROVED"
+    # Одобрение с временем сразу переводит публикацию в SCHEDULED
+    assert resp.json()["status"] == "SCHEDULED"
     assert resp.json()["approval"]["status"] == "active"
 
     # Проверка публикации

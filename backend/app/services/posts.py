@@ -16,12 +16,14 @@ import hashlib
 import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.domain.models import Approval, Channel, Post, PostRevision, PostVersion, User
 from app.services.auth import get_user_roles
 
@@ -83,6 +85,50 @@ def _utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+SLOT_CONFLICT_WINDOW = timedelta(minutes=45)
+
+
+def parse_auto_slots(raw: str) -> list[tuple[int, int]]:
+    """«10:00,13:00» → [(10, 0), (13, 0)]; некорректные значения пропускаются."""
+    slots: set[tuple[int, int]] = set()
+    for chunk in (raw or "").split(","):
+        chunk = chunk.strip()
+        if ":" not in chunk:
+            continue
+        hours, _, minutes = chunk.partition(":")
+        try:
+            hour, minute = int(hours), int(minutes)
+        except ValueError:
+            continue
+        if 0 <= hour < 24 and 0 <= minute < 60:
+            slots.add((hour, minute))
+    return sorted(slots)
+
+
+def next_slot_utc(
+    now: datetime,
+    slots: list[tuple[int, int]],
+    tz: ZoneInfo,
+    min_lead: timedelta,
+    busy: set[datetime],
+) -> datetime | None:
+    """Ближайший слот сетки (локальное время tz) не раньше now + min_lead."""
+    if not slots:
+        return None
+    earliest = now + min_lead
+    local_now = now.astimezone(tz)
+    for day_offset in range(14):
+        day = local_now.date() + timedelta(days=day_offset)
+        for hour, minute in slots:
+            local = datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz)
+            candidate = local.astimezone(UTC)
+            if candidate < earliest:
+                continue
+            if any(abs(candidate - taken) < SLOT_CONFLICT_WINDOW for taken in busy):
+                continue
+            return candidate
+    return None
 
 
 def compute_content_hash(
@@ -403,6 +449,10 @@ class PostService:
             raise PostStateError("У публикации нет версии")
 
         await self._invalidate(post_id, "Создано новое согласование")
+        # Автослот: пост без времени получает ближайший слот сетки ещё до
+        # создания approval, чтобы approval.scheduled_at совпал с post.scheduled_at.
+        if post.scheduled_at is None and get_settings().auto_schedule_enabled:
+            post.scheduled_at = await self.next_auto_slot()
         approval = Approval(
             post_id=post.id,
             post_version_id=version.id,
@@ -456,6 +506,54 @@ class PostService:
         post.status = SCHEDULED
         await self.session.flush()
         return post
+
+    async def busy_slots(self, now: datetime) -> set[datetime]:
+        """Занятые слоты: время будущих SCHEDULED/PUBLISHING/APPROVED постов."""
+        rows = (
+            await self.session.execute(
+                select(Post.scheduled_at).where(
+                    Post.status.in_({SCHEDULED, PUBLISHING, APPROVED}),
+                    Post.scheduled_at.is_not(None),
+                    Post.scheduled_at >= now - SLOT_CONFLICT_WINDOW,
+                )
+            )
+        ).scalars().all()
+        return {_utc(value) for value in rows if value is not None}
+
+    async def next_auto_slot(self, now: datetime | None = None) -> datetime:
+        """Ближайший свободный слот из настроек AUTO_SCHEDULE_* (UTC)."""
+        settings = get_settings()
+        current = _utc(now or datetime.now(UTC))
+        assert current is not None
+        candidate = next_slot_utc(
+            current,
+            parse_auto_slots(settings.auto_schedule_slots),
+            ZoneInfo(settings.auto_schedule_timezone),
+            timedelta(minutes=settings.auto_schedule_min_lead_minutes),
+            await self.busy_slots(current),
+        )
+        if candidate is None:
+            raise PostStateError("Нет свободных слотов для автопланирования")
+        return candidate
+
+    async def auto_schedule_after_approval(self, post_id: uuid.UUID) -> Post:
+        """APPROVED → SCHEDULED: время уже есть или назначается ближайший слот.
+
+        Автослот не аннулирует одобрение: post.scheduled_at и
+        approval.scheduled_at обновляются вместе до вызова mark_scheduled.
+        Если автослот выключен и время не задано — пост остаётся APPROVED.
+        """
+        post = await self.get(post_id)
+        if post.scheduled_at is None:
+            if not get_settings().auto_schedule_enabled:
+                return post
+            slot = await self.next_auto_slot()
+            post.scheduled_at = slot
+            approval = await self.active_approval(post_id)
+            if approval is not None:
+                approval.scheduled_at = slot
+            await self.session.flush()
+        return await self.mark_scheduled(post_id)
 
     async def cancel(self, post_id: uuid.UUID) -> Post:
         post = await self.get(post_id)

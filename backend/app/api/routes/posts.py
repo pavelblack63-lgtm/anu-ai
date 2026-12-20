@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -30,6 +31,7 @@ from app.schemas.posts import (
 from app.services.auth import write_audit
 from app.services.posts import (
     ApprovalPermissionError,
+    PostError,
     PostNotFound,
     PostService,
     PostStateError,
@@ -165,6 +167,9 @@ async def approve_post(
     service = PostService(session)
     try:
         approval = await service.approve(post_id, owner)
+        # Одобренному посту без времени назначается ближайший слот → SCHEDULED
+        with contextlib.suppress(PostError):
+            await service.auto_schedule_after_approval(post_id)
         post = await service.get(post_id)
     except Exception as exc:
         raise _http_error(exc) from exc

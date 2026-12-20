@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     publish_sweep_interval: int = 60
     # Период доставки transactional outbox уведомлений модерации, сек
     notification_outbox_interval: int = 30
+    # Автослот при одобрении: пост без времени получает ближайший свободный
+    # слот из сетки (локальное время канала) и уходит в SCHEDULED.
+    auto_schedule_enabled: bool = True
+    auto_schedule_slots: str = "10:00,13:00,16:00,19:00"
+    auto_schedule_timezone: str = "Europe/Moscow"
+    auto_schedule_min_lead_minutes: int = 30
 
     # --- Rate limiting (Этап 6) ---
     # Включён всегда; выключается только явно (для отладки/тестов).

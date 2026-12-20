@@ -131,3 +131,16 @@ OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба 
   правка (`PUT /posts/{id}`) и/или AI (`POST /posts/{id}/rework`) → `submit` → IN_REVIEW,
   запрос закрывается как `addressed`. Детали — `docs/11-REVISION-WORKFLOW.md`, тесты —
   `tests/test_revision_flow.py`.
+
+## Автослот при одобрении
+
+- Пост без `scheduled_at` при одобрении (Telegram-бот или `POST /posts/{id}/approve`)
+  получает ближайший свободный слот из сетки и сразу переходит `APPROVED → SCHEDULED`
+  (`PostService.auto_schedule_after_approval`), после чего `beat publish-due-posts` его публикует.
+- Настройки (`.env` / `core/config.py`): `AUTO_SCHEDULE_ENABLED=true`,
+  `AUTO_SCHEDULE_SLOTS="10:00,13:00,16:00,19:00"`, `AUTO_SCHEDULE_TIMEZONE="Europe/Moscow"`,
+  `AUTO_SCHEDULE_MIN_LEAD_MINUTES=30`. Занятым считается слот в пределах ±45 мин
+  от `scheduled_at` любого `SCHEDULED/PUBLISHING/APPROVED`-поста; при отключённом
+  автослоте пост остаётся `APPROVED` без времени.
+- Одобрение обновляет `posts.scheduled_at` и `approvals.scheduled_at` вместе
+  (иначе `assert_publishable` блокирует: «Время публикации изменилось после согласования»).
