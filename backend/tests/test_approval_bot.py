@@ -30,6 +30,7 @@ class FakeBot:
         self.sent: list[dict] = []
         self.edits: list[dict] = []
         self.answers: list[dict] = []
+        self.photos: list[dict] = []
         self.me = {"id": 42, "username": "manu_bot", "first_name": "MANU"}
 
     async def get_me(self):
@@ -38,6 +39,12 @@ class FakeBot:
     async def send_message(self, chat_id, text, *, reply_markup=None):
         self.sent.append({"chat_id": chat_id, "text": text, "reply_markup": reply_markup})
         return {"message_id": 500 + len(self.sent)}
+
+    async def send_photo(self, chat_id, photo_path, *, caption=None, reply_markup=None):
+        self.photos.append(
+            {"chat_id": chat_id, "path": str(photo_path), "caption": caption}
+        )
+        return {"message_id": 600 + len(self.photos)}
 
     async def edit_message_text(self, chat_id, message_id, text, *, reply_markup=None):
         self.edits.append(
@@ -134,6 +141,65 @@ async def test_notify_sends_keyboard_and_persists(db_session) -> None:
     keyboard = bot.sent[0]["reply_markup"]["inline_keyboard"]
     assert keyboard[0][0]["callback_data"].startswith("approve:")
     assert keyboard[1][1]["url"] == "http://localhost:5173"
+
+
+# =====================================================================
+# Сервис: фото к карточке согласования
+# =====================================================================
+
+
+async def test_notify_sends_photo_before_card(db_session, tmp_path, monkeypatch) -> None:
+    from app.core.config import get_settings
+    from app.domain.models import MediaAsset
+
+    monkeypatch.setattr(get_settings(), "media_root", str(tmp_path))
+    pics = tmp_path / "pics"
+    pics.mkdir()
+    (pics / "x.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
+
+    channel = await _channel(db_session)
+    media = MediaAsset(
+        channel_id=channel.id,
+        identity="generated:test",
+        kind="generated_image",
+        source_type="generated",
+        status="copied",
+        local_path="pics/x.jpg",
+        rights_status="owned",
+    )
+    db_session.add(media)
+    await db_session.flush()
+
+    service_posts = PostService(db_session)
+    post, _ = await service_posts.create(
+        channel_id=channel.id,
+        title="Пост с фото",
+        content="Текст поста",
+        media_ids=[str(media.id)],
+    )
+    await service_posts.submit(post.id)
+
+    bot = FakeBot()
+    await ApprovalBotService(db_session, bot).notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+
+    assert len(bot.photos) == 1
+    assert bot.photos[0]["chat_id"] == 555
+    assert bot.photos[0]["path"].endswith("x.jpg")
+    assert len(bot.sent) == 1
+    assert "Фото: 1" in bot.sent[0]["text"]
+
+
+async def test_notify_without_media_does_not_send_photo(db_session) -> None:
+    channel = await _channel(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    await ApprovalBotService(db_session, bot).notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    assert bot.photos == []
+    assert "Фото:" not in bot.sent[0]["text"]
 
 
 async def test_notify_requires_in_review(db_session) -> None:

@@ -28,6 +28,15 @@ class TelegramBot(Protocol):
         """POST /sendMessage. Возвращает объект Message."""
         ...
 
+    async def send_photo(
+        self,
+        chat_id: int,
+        photo_path: Any,
+        *,
+        caption: str | None = None,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
     async def edit_message_text(
         self,
         chat_id: int,

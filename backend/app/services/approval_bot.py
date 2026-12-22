@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import contextlib
 import html
+import logging
 import secrets
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -28,6 +30,8 @@ from app.adapters.telegram.base import TelegramBot
 from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
 from app.services.auth import get_user_roles, write_audit
 from app.services.posts import PostError, PostNotFound, PostService
+
+logger = logging.getLogger("manu.approval_bot")
 
 MAX_TEXT = 3800
 MAX_CONTENT = 900
@@ -106,6 +110,10 @@ class ApprovalBotService:
         text = self._notification_text(post, version, dashboard_url)
         keyboard = self._keyboard(token, dashboard_url, allow_approve=allow_approve)
 
+        # Фото поста — в чат согласования до текстовой карточки, чтобы ревьюер
+        # видел медиа; сбой фото не блокирует карточку.
+        await self._send_media_preview(chat_id, version)
+
         message = await self.bot.send_message(chat_id, text, reply_markup=keyboard)
         row = TelegramApprovalMessage(
             post_id=post.id,
@@ -118,6 +126,61 @@ class ApprovalBotService:
         self.session.add(row)
         await self.session.flush()
         return row
+
+    # --- Медиа в карточке ------------------------------------------------
+
+    async def _send_media_preview(self, chat_id: int, version: PostVersion) -> int:
+        """Отправляет фото версии в чат согласования (до 3 штук)."""
+        media_ids = list(version.media_ids or [])
+        sender = getattr(self.bot, "send_photo", None)
+        if not media_ids or sender is None:
+            return 0
+        sent = 0
+        for path in (await self._resolve_media_paths(media_ids))[:3]:
+            try:
+                await sender(chat_id, path)
+                sent += 1
+            except Exception as exc:
+                logger.warning("approval card: фото %s не отправлено: %s", path.name, exc)
+        return sent
+
+    async def _resolve_media_paths(self, media_ids: list) -> list[Path]:
+        """Локальные пути медиа версии (в порядке media_ids), только существующие файлы."""
+        from app.adapters.storage.local import LocalStorageAdapter
+        from app.api.deps import get_media_root
+        from app.core.config import get_settings
+        from app.domain.models import MediaAsset
+
+        ids: list[uuid.UUID] = []
+        for raw in media_ids:
+            try:
+                ids.append(uuid.UUID(str(raw)))
+            except (ValueError, AttributeError):
+                continue
+        if not ids:
+            return []
+        settings = get_settings()
+        storage = LocalStorageAdapter(
+            get_media_root(),
+            max_bytes=settings.media_max_file_bytes,
+            allowed_mime={item.strip() for item in settings.media_allowed_mime.split(",")},
+        )
+        rows = (
+            await self.session.execute(select(MediaAsset).where(MediaAsset.id.in_(ids)))
+        ).scalars().all()
+        by_id = {asset.id: asset for asset in rows}
+        paths: list[Path] = []
+        for media_id in ids:
+            asset = by_id.get(media_id)
+            if asset is None or not asset.local_path:
+                continue
+            try:
+                path = storage.resolve(asset.local_path)
+            except Exception:
+                continue
+            if path.is_file():
+                paths.append(path)
+        return paths
 
     # --- Callback -------------------------------------------------------
 
@@ -411,12 +474,15 @@ class ApprovalBotService:
         scheduled = (
             post.scheduled_at.strftime("%d.%m.%Y %H:%M UTC") if post.scheduled_at else "не задано"
         )
+        media_count = len(version.media_ids or [])
         parts = [
             "📝 <b>Публикация на согласование</b>",
             f"<b>{_escape(post.title or 'Без заголовка')}</b>",
             f"Версия: v{version.version_number}",
             f"Время: {scheduled}",
         ]
+        if media_count:
+            parts.append(f"Фото: {media_count} (выше в чате)")
         if post.revision_round:
             note = _escape((post.revision_comment or "").strip() or "без комментария")
             parts.append(f"↩️ Доработка, раунд {post.revision_round}: {note}")

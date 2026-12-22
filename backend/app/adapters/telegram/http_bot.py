@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -105,6 +107,46 @@ class HttpTelegramBot:
         if reply_markup:
             payload["reply_markup"] = reply_markup
         result = await self._call("sendMessage", payload)
+        return result if isinstance(result, dict) else {}
+
+    async def send_photo(
+        self,
+        chat_id: int,
+        photo_path: Path,
+        *,
+        caption: str | None = None,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Фото в чат (multipart) — для карточек согласования с медиа."""
+        path = f"/bot{self._token}/sendPhoto"
+        data: dict[str, Any] = {"chat_id": str(chat_id)}
+        if caption:
+            data["caption"] = caption[:1024]
+            data["parse_mode"] = "HTML"
+        if reply_markup:
+            data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+        try:
+            with photo_path.open("rb") as file_handle:
+                response = await self._client.post(
+                    f"{self._base_url}{path}",
+                    data=data,
+                    files={"photo": (photo_path.name, file_handle, "application/octet-stream")},
+                )
+        except httpx.TimeoutException as exc:
+            raise AdapterTimeout("Telegram Bot API: таймаут sendPhoto") from exc
+        except httpx.HTTPError as exc:
+            raise AdapterUnavailable("Telegram Bot API недоступен (sendPhoto)") from exc
+        if response.status_code >= 400:
+            raise AdapterResponseError(
+                f"Telegram Bot API sendPhoto: HTTP {response.status_code}"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise AdapterResponseError("Telegram Bot API sendPhoto: некорректный JSON") from exc
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            raise AdapterResponseError("Telegram Bot API sendPhoto: ошибка")
+        result = payload.get("result")
         return result if isinstance(result, dict) else {}
 
     async def edit_message_text(
