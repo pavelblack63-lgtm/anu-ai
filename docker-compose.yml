@@ -84,6 +84,8 @@ services:
       HERMES_BASE_URL: http://host.docker.internal:8642/p/manu
       # Промпты ролей (post_writer и др.) лежат в репозитории, а не в образе
       PROMPTS_DIR: /app/prompts
+      # Медиатека в контейнере: /app/data смонтирован из ./data
+      MEDIA_ROOT: /app/data/media
     # host.docker.internal -> IP хоста (docker0), на котором слушает Hermes API server
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -125,6 +127,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       HERMES_BASE_URL: http://host.docker.internal:8642/p/manu
       PROMPTS_DIR: /app/prompts
+      MEDIA_ROOT: /app/data/media
     # host.docker.internal -> IP хоста (docker0), на котором слушает Hermes API server
     extra_hosts:
       - "host.docker.internal:host-gateway"
