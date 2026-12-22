@@ -35,6 +35,8 @@ logger = logging.getLogger("manu.approval_bot")
 
 MAX_TEXT = 3800
 MAX_CONTENT = 900
+# Подпись к фото в Telegram: лимит на caption (текст карточки режется под него)
+MAX_CAPTION = 1024
 
 
 class ApprovalBotError(Exception):
@@ -110,11 +112,10 @@ class ApprovalBotService:
         text = self._notification_text(post, version, dashboard_url)
         keyboard = self._keyboard(token, dashboard_url, allow_approve=allow_approve)
 
-        # Фото поста — в чат согласования до текстовой карточки, чтобы ревьюер
-        # видел медиа; сбой фото не блокирует карточку.
-        await self._send_media_preview(chat_id, version)
-
-        message = await self.bot.send_message(chat_id, text, reply_markup=keyboard)
+        # Пост приходит в чат ОДНИМ сообщением: фото с подписью-текстом и
+        # кнопками. Если фото нет или отправка фото не удалась — текст отдельным
+        # сообщением (пост не теряется).
+        message = await self._send_card(chat_id, version, text, keyboard)
         row = TelegramApprovalMessage(
             post_id=post.id,
             post_version_id=version.id,
@@ -129,20 +130,75 @@ class ApprovalBotService:
 
     # --- Медиа в карточке ------------------------------------------------
 
-    async def _send_media_preview(self, chat_id: int, version: PostVersion) -> int:
-        """Отправляет фото версии в чат согласования (до 3 штук)."""
-        media_ids = list(version.media_ids or [])
+    async def _send_card(
+        self,
+        chat_id: int,
+        version: PostVersion,
+        text: str,
+        keyboard: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Отправляет карточку: фото с подписью и кнопками либо только текст.
+
+        Правило постановки: пост идёт в чат ОДНИМ сообщением — фото + подпись
+        (текст карточки) + inline-кнопки. Для нескольких фото используется
+        медиагруппа с подписью, кнопки тогда уходят следующим сообщением.
+        """
         sender = getattr(self.bot, "send_photo", None)
-        if not media_ids or sender is None:
-            return 0
-        sent = 0
-        for path in (await self._resolve_media_paths(media_ids))[:3]:
+        paths = (await self._resolve_media_paths(list(version.media_ids or [])))[:3]
+        if paths and sender is not None:
+            caption = self._caption_text(text)
             try:
-                await sender(chat_id, path)
-                sent += 1
+                if len(paths) == 1:
+                    return await sender(
+                        chat_id, paths[0], caption=caption, reply_markup=keyboard
+                    )
+                album_ok = await self._send_album(chat_id, paths, caption)
+                if album_ok:
+                    return await self.bot.send_message(chat_id, "👇", reply_markup=keyboard)
             except Exception as exc:
-                logger.warning("approval card: фото %s не отправлено: %s", path.name, exc)
-        return sent
+                logger.warning("approval card: фото не отправлено (%s) — шлю текстом", exc)
+        return await self.bot.send_message(chat_id, text, reply_markup=keyboard)
+
+    @staticmethod
+    def _caption_text(text: str) -> str:
+        """Текст карточки под лимит подписи Telegram (caption)."""
+        if len(text) <= MAX_CAPTION:
+            return text
+        cut = text[: MAX_CAPTION - 1]
+        # не рвать HTML-сущность/тег посередине
+        amp = cut.rfind("&")
+        if amp != -1 and cut.find(";", amp) == -1 and len(cut) - amp <= 8:
+            cut = cut[:amp]
+        return cut + "…"
+
+    async def _send_album(
+        self, chat_id: int, paths: list[Path], caption: str
+    ) -> bool:
+        """Медиагруппа из 2–3 фото с подписью (caption — на первом)."""
+        import json
+
+        caller = getattr(self.bot, "_call", None)
+        if caller is None:
+            return False
+        media = [
+            {"type": "photo", "media": f"attach://file{i}", "caption": caption}
+            if i == 0
+            else {"type": "photo", "media": f"attach://file{i}"}
+            for i in range(len(paths))
+        ]
+        payload = {"chat_id": str(chat_id), "media": json.dumps(media, ensure_ascii=False)}
+        files: dict[str, Any] = {}
+        opened = []
+        try:
+            for i, path in enumerate(paths):
+                fh = path.open("rb")
+                opened.append(fh)
+                files[f"file{i}"] = (path.name, fh, "application/octet-stream")
+            result = await caller("sendMediaGroup", payload, files=files)
+        finally:
+            for fh in opened:
+                fh.close()
+        return isinstance(result, list) and len(result) > 0
 
     async def _resolve_media_paths(self, media_ids: list) -> list[Path]:
         """Локальные пути медиа версии (в порядке media_ids), только существующие файлы."""
@@ -474,15 +530,12 @@ class ApprovalBotService:
         scheduled = (
             post.scheduled_at.strftime("%d.%m.%Y %H:%M UTC") if post.scheduled_at else "не задано"
         )
-        media_count = len(version.media_ids or [])
         parts = [
             "📝 <b>Публикация на согласование</b>",
             f"<b>{_escape(post.title or 'Без заголовка')}</b>",
             f"Версия: v{version.version_number}",
             f"Время: {scheduled}",
         ]
-        if media_count:
-            parts.append(f"Фото: {media_count} (выше в чате)")
         if post.revision_round:
             note = _escape((post.revision_comment or "").strip() or "без комментария")
             parts.append(f"↩️ Доработка, раунд {post.revision_round}: {note}")

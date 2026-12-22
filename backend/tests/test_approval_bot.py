@@ -42,7 +42,12 @@ class FakeBot:
 
     async def send_photo(self, chat_id, photo_path, *, caption=None, reply_markup=None):
         self.photos.append(
-            {"chat_id": chat_id, "path": str(photo_path), "caption": caption}
+            {
+                "chat_id": chat_id,
+                "path": str(photo_path),
+                "caption": caption,
+                "reply_markup": reply_markup,
+            }
         )
         return {"message_id": 600 + len(self.photos)}
 
@@ -184,11 +189,54 @@ async def test_notify_sends_photo_before_card(db_session, tmp_path, monkeypatch)
         post.id, chat_id=555, dashboard_url="http://localhost:5173"
     )
 
+    # Пост и фото идут ОДНИМ сообщением: фото с подписью и кнопками
     assert len(bot.photos) == 1
     assert bot.photos[0]["chat_id"] == 555
     assert bot.photos[0]["path"].endswith("x.jpg")
-    assert len(bot.sent) == 1
-    assert "Фото: 1" in bot.sent[0]["text"]
+    assert "Текст поста" in bot.photos[0]["caption"]
+    assert "Публикация на согласование" in bot.photos[0]["caption"]
+    keyboard = bot.photos[0]["reply_markup"]["inline_keyboard"]
+    assert keyboard[0][0]["callback_data"].startswith("approve:")
+    # отдельного текстового сообщения нет
+    assert bot.sent == []
+
+
+async def test_notify_caption_fits_telegram_limit(db_session, tmp_path, monkeypatch) -> None:
+    from app.core.config import get_settings
+    from app.domain.models import MediaAsset
+
+    monkeypatch.setattr(get_settings(), "media_root", str(tmp_path))
+    pics = tmp_path / "pics"
+    pics.mkdir()
+    (pics / "x.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
+
+    channel = await _channel(db_session)
+    media = MediaAsset(
+        channel_id=channel.id,
+        identity="generated:long",
+        kind="generated_image",
+        source_type="generated",
+        status="copied",
+        local_path="pics/x.jpg",
+        rights_status="owned",
+    )
+    db_session.add(media)
+    await db_session.flush()
+    service_posts = PostService(db_session)
+    post, _ = await service_posts.create(
+        channel_id=channel.id,
+        title="Длинный пост",
+        content="Слово " * 400,
+        media_ids=[str(media.id)],
+    )
+    await service_posts.submit(post.id)
+    bot = FakeBot()
+    await ApprovalBotService(db_session, bot).notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    assert len(bot.photos) == 1
+    assert len(bot.photos[0]["caption"]) <= 1024
+    assert bot.photos[0]["caption"].endswith("…")
 
 
 async def test_notify_without_media_does_not_send_photo(db_session) -> None:
