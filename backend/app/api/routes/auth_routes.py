@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -123,8 +121,7 @@ async def logout(
         except (TokenError, SecurityConfigError):
             claims = None
         if claims is not None and claims.jti:
-            ttl = int((claims.expires_at - datetime.now(UTC)).total_seconds())
-            await token_revocation.get_token_revocation().revoke(claims.jti, ttl)
+            await token_revocation.revoke(session, claims.jti, claims.expires_at)
 
     await write_audit(session, action="logout", user_id=user.id, ip=_client_ip(request))
     await session.commit()

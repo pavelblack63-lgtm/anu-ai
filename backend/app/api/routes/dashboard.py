@@ -32,6 +32,7 @@ from app.schemas.dashboard import (
     DashboardStatus,
     DashboardSummaryOut,
 )
+from app.services.model_configs import ModelConfigService
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -92,6 +93,9 @@ async def dashboard_summary(
     knowledge_docs = await _count(session, KnowledgeDocument)
     knowledge_chunks = await _count(session, KnowledgeChunk)
 
+    # Не выполняем запрос к провайдеру при каждом открытии Dashboard.
+    llm_source, llm_model = await ModelConfigService(session).text_configuration()
+
     return DashboardSummaryOut(
         channel=(
             DashboardChannel(
@@ -137,7 +141,9 @@ async def dashboard_summary(
         status=DashboardStatus(
             database="ok",
             hermes_enabled=settings.hermes_enabled,
-            llm_configured=bool(settings.llm_base_url and settings.llm_api_key),
+            llm_configured=llm_source is not None,
+            llm_source=llm_source,
+            llm_model=llm_model,
             auth_required=settings.auth_required,
         ),
     )
