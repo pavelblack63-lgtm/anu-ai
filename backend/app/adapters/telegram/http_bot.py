@@ -16,6 +16,7 @@ from app.adapters.errors import (
     AdapterResponseError,
     AdapterTimeout,
     AdapterUnavailable,
+    AdapterUncertain,
 )
 
 MAX_CAPTION = 1024
@@ -54,26 +55,39 @@ class HttpTelegramBot:
         """Единая отправка в Bot API: JSON-запрос или multipart (files)."""
         # Токен в пути, но не в тексте ошибок
         url = f"{self._base_url}/bot{self._token}/{method}"
+        is_send = method in {"sendMessage", "sendPhoto", "sendMediaGroup"}
         try:
             if files is None:
                 response = await self._client.post(url, json=payload or {})
             else:
                 response = await self._client.post(url, data=payload or {}, files=files)
-        except httpx.TimeoutException as exc:
-            raise AdapterTimeout(f"Telegram Bot API: таймаут {method}") from exc
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+            if is_send:
+                raise AdapterUnavailable("Не удалось подключиться к Telegram Bot API") from exc
+            if isinstance(exc, httpx.TimeoutException):
+                raise AdapterTimeout(f"Telegram Bot API: таймаут {method}") from exc
+            raise AdapterUnavailable(f"Telegram Bot API недоступен ({method})") from exc
         except httpx.HTTPError as exc:
+            if is_send:
+                raise AdapterUncertain("Telegram не подтвердил отправку сообщения") from exc
+            if isinstance(exc, httpx.TimeoutException):
+                raise AdapterTimeout(f"Telegram Bot API: таймаут {method}") from exc
             raise AdapterUnavailable(f"Telegram Bot API недоступен ({method})") from exc
 
+        if is_send and response.status_code >= 500:
+            raise AdapterUncertain(f"Telegram Bot API {method}: HTTP {response.status_code}")
         if response.status_code >= 400:
             raise AdapterResponseError(f"Telegram Bot API {method}: HTTP {response.status_code}")
         try:
             data = response.json()
         except ValueError as exc:
+            if is_send:
+                raise AdapterUncertain("Telegram вернул некорректное подтверждение") from exc
             raise AdapterResponseError(f"Telegram Bot API {method}: некорректный JSON") from exc
         if not isinstance(data, dict) or not data.get("ok"):
-            description = ""
-            if isinstance(data, dict):
-                description = str(data.get("description") or "")[:200]
+            if is_send and (not isinstance(data, dict) or data.get("ok") is not False):
+                raise AdapterUncertain("Telegram вернул некорректное подтверждение")
+            description = str(data.get("description") or "")[:200] if isinstance(data, dict) else ""
             raise AdapterResponseError(f"Telegram Bot API {method}: {description or 'ошибка'}")
         return data.get("result")
 
