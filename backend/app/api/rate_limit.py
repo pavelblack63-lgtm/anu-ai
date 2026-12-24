@@ -186,21 +186,24 @@ async def rate_limit_login(request: Request) -> None:
         raise _too_many(decision.retry_after)
 
 
+async def check_ai_rate_limit(subject: str) -> RateLimitDecision:
+    """Shared admission limit for HTTP and durable revision jobs (including Telegram)."""
+    settings = get_settings()
+    if not settings.rate_limit_enabled:
+        return RateLimitDecision(allowed=True)
+    return await get_rate_limiter().hit(
+        "ai", subject, limit=settings.rate_limit_ai_per_minute, window_seconds=WINDOW_SECONDS
+    )
+
+
 async def rate_limit_ai(
     request: Request,
     user: User | None = Depends(require_auth),
 ) -> None:
     """Лимит на дорогие AI-endpoints: per-user (или per-IP без токена), bucket `ai`."""
     settings = get_settings()
-    if not settings.rate_limit_enabled:
-        return
     ip = client_ip(request, _trusted_networks(settings.rate_limit_trusted_proxies))
     subject = f"user:{user.id}" if user is not None else f"ip:{ip}"
-    decision = await get_rate_limiter().hit(
-        "ai",
-        subject,
-        limit=settings.rate_limit_ai_per_minute,
-        window_seconds=WINDOW_SECONDS,
-    )
+    decision = await check_ai_rate_limit(subject)
     if not decision.allowed:
         raise _too_many(decision.retry_after)

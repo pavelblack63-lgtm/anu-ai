@@ -47,6 +47,7 @@ class TelegramWebhookResultOut(BaseModel):
     action: str | None = None
     post_id: uuid.UUID | None = None
     edit_error: str | None = None
+    rework_status: str | None = None
 
 
 class TelegramWebhookOkOut(BaseModel):

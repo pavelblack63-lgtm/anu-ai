@@ -57,6 +57,18 @@ import type {
   Segment,
 } from "@/types";
 
+function reworkLabel(status: string): string {
+  return ({
+    queued: "AI: в очереди",
+    running: "AI: дорабатывается",
+    succeeded: "AI: завершено",
+    failed: "AI: ошибка, можно повторить",
+    stale: "AI: запрос устарел",
+    disabled: "AI: автодоработка отключена",
+    rate_limited: "AI: лимит исчерпан",
+  } as Record<string, string>)[status] ?? status;
+}
+
 function statusVariant(status: string) {
   if (status === "APPROVED" || status === "SCHEDULED") return "success" as const;
   if (status === "REJECTED" || status === "CANCELLED" || status === "FAILED")
@@ -118,6 +130,10 @@ export function PostsPage() {
       apiRequest<Post[]>("/posts", {
         params: { status: statusFilter || undefined, limit: 100 },
       }),
+    refetchInterval: (query) =>
+      query.state.data?.some((post) => ["queued", "running"].includes(post.rework_job?.status ?? ""))
+        ? 5000
+        : false,
   });
 
   const checkingPost = posts.data?.find((post) => post.id === factCheckingFor);
@@ -208,16 +224,19 @@ export function PostsPage() {
         method: "POST",
         body: { comment },
       }),
-    onSuccess: () => onOk("Публикация возвращена на доработку."),
+    onSuccess: (post) => onOk(
+      post.rework_job ? reworkLabel(post.rework_job.status) : "Публикация возвращена на доработку."
+    ),
     onError,
   });
 
   const rework = useMutation({
     mutationFn: (id: string) =>
       apiRequest<Post>(`/posts/${id}/rework`, { method: "POST" }),
-    onSuccess: () =>
-      onOk("AI создал новую версию и вернул публикацию на согласование."),
-    onError,
+    onSuccess: (post) => onOk(
+      post.rework_job ? reworkLabel(post.rework_job.status) : "Запрос на доработку сохранён."
+    ),
+    onError: (error) => { onError(error); refresh(); },
   });
 
   const saveEdit = useMutation({
@@ -502,6 +521,12 @@ export function PostsPage() {
                             Адресат: {post.approval.telegram_target ?? "не зафиксирован; согласуйте заново"}
                           </p>
                         ) : null}
+                        {post.rework_job ? (
+                          <p className="mt-1 max-w-[16rem] text-xs text-muted-foreground">
+                            {reworkLabel(post.rework_job.status)}
+                            {post.rework_job.error ? `: ${post.rework_job.error}` : ""}
+                          </p>
+                        ) : null}
                         {post.status === "REVISION" && post.revision_comment ? (
                           <p className="mt-1 max-w-[16rem] text-xs text-amber-700 dark:text-amber-400">
                             ↩️ {post.revision_comment}
@@ -553,7 +578,10 @@ export function PostsPage() {
                               size="sm"
                               variant="secondary"
                               onClick={() => rework.mutate(post.id)}
-                              disabled={rework.isPending}
+                              disabled={rework.isPending || (
+                                post.rework_job?.version_id === post.current_version?.id &&
+                                ["queued", "running"].includes(post.rework_job?.status ?? "")
+                              )}
                             >
                               <Sparkles className="h-3.5 w-3.5" /> Доработать с AI
                             </Button>

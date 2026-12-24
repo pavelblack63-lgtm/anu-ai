@@ -30,9 +30,11 @@ from app.schemas.posts import (
     PublishCheckOut,
     RejectRequest,
     RevisionRequest,
+    RevisionReworkJobOut,
     ScheduleRequest,
 )
 from app.services.auth import write_audit
+from app.services.auto_rework import enqueue_rework, latest_rework_job
 from app.services.fact_checks import FactCheckService
 from app.services.posts import (
     ApprovalPermissionError,
@@ -43,7 +45,6 @@ from app.services.posts import (
     PublishBlocked,
     post_to_dict,
 )
-from app.services.revisions import RevisionReworkService
 
 logger = logging.getLogger(__name__)
 
@@ -53,11 +54,18 @@ router = APIRouter(prefix="/posts", tags=["posts"])
 async def _build_out(session: AsyncSession, service: PostService, post: Post) -> PostOut:
     version = await service.current_version(post.id)
     approval = await service.active_approval(post.id)
+    revision = await service.open_revision(post.id) if post.status == "REVISION" else None
+    job = (
+        await latest_rework_job(session, post.id, revision_id=revision.id)
+        if revision is not None
+        else await latest_rework_job(session, post.id) if post.status != "REVISION" else None
+    )
     return PostOut(
         **post_to_dict(post),
         current_version=(PostVersionOut.model_validate(version) if version else None),
         approval=ApprovalOut.model_validate(approval) if approval else None,
         fact_check_required=get_settings().fact_check_required,
+        rework_job=RevisionReworkJobOut.model_validate(job) if job else None,
     )
 
 
@@ -276,19 +284,9 @@ async def request_revision(
         entity_id=str(post_id),
         detail={"comment": comment, "round": post.revision_round},
     )
+    # Revision + queue status are committed atomically. No model call in HTTP.
+    await enqueue_rework(session, post_id, actor, automatic=True)
     await session.commit()
-    await session.refresh(post, attribute_names=["status"])
-    # Правило: любой запрос на доработку сразу переписывается AI (без кнопки).
-    if post.status == "REVISION":
-        from app.services.auto_rework import auto_rework_post
-
-        reworked, error = await auto_rework_post(session, post_id, actor)
-        if reworked is not None:
-            await session.commit()
-            await session.refresh(reworked)
-            return await _build_out(session, service, reworked)
-        if error and error != "auto_rework_disabled":
-            logger.warning("авто-доработка %s не выполнена: %s", post_id, error)
     await session.refresh(post)
     return await _build_out(session, service, post)
 
@@ -296,26 +294,25 @@ async def request_revision(
 @router.post(
     "/{post_id}/rework",
     response_model=PostOut,
-    summary="Доработать с AI (OWNER/EDITOR)",
-    dependencies=[Depends(rate_limit_ai)],
+    summary="Поставить AI-доработку в очередь (OWNER/EDITOR)",
 )
 async def rework_post(
     post_id: uuid.UUID,
     actor: User = Depends(require_editor),
-    orchestrator: Orchestrator = Depends(get_orchestrator),
     session: AsyncSession = Depends(get_session),
 ) -> PostOut:
-    """AI переписывает текущую версию по комментарию ревьюера: создаётся
-    версия vN+1, публикация возвращается в IN_REVIEW и уведомляет ревьюеров."""
+    """The same durable queue is used by automatic and manual/retry requests."""
     service = PostService(session)
     try:
-        post, _, _meta = await RevisionReworkService(session, orchestrator).rework(post_id, actor)
+        job, retry_after = await enqueue_rework(session, post_id, actor, automatic=False)
     except (PostNotFound, PostStateError, ApprovalPermissionError, PublishBlocked) as exc:
         raise _http_error(exc) from exc
-    except AdapterError as exc:
-        raise adapter_error_to_http(exc) from exc
     await session.commit()
-    await session.refresh(post)
+    if retry_after:
+        raise HTTPException(
+            status_code=429, detail=job.error, headers={"Retry-After": str(retry_after)}
+        )
+    post = await service.get(post_id)
     return await _build_out(session, service, post)
 
 

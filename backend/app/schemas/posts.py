@@ -61,6 +61,20 @@ class PostRevisionOut(BaseModel):
     addressed_version_id: uuid.UUID | None
 
 
+class RevisionReworkJobOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    revision_id: uuid.UUID
+    version_id: uuid.UUID
+    status: str
+    error: str | None
+    attempts: int
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
 class PostOut(BaseModel):
     id: uuid.UUID
     channel_id: uuid.UUID
@@ -79,6 +93,7 @@ class PostOut(BaseModel):
     current_version: PostVersionOut | None = None
     approval: ApprovalOut | None = None
     fact_check_required: bool = True
+    rework_job: RevisionReworkJobOut | None = None
 
 
 class PostCreate(BaseModel):

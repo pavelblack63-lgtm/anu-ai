@@ -376,6 +376,18 @@ export interface Approval {
   invalidated_at: string | null;
 }
 
+export interface RevisionReworkJob {
+  id: string;
+  revision_id: string;
+  version_id: string;
+  status: string;
+  error: string | null;
+  attempts: number;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
 export interface Post {
   id: string;
   channel_id: string;
@@ -394,6 +406,7 @@ export interface Post {
   current_version: PostVersion | null;
   approval: Approval | null;
   fact_check_required?: boolean;
+  rework_job?: RevisionReworkJob | null;
 }
 
 export interface PostRevision {

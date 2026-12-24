@@ -47,6 +47,10 @@ def _plain_doc(text: str) -> dict[str, Any]:
     }
 
 
+class ReworkInProgress(PostStateError):
+    """Another snapshot of the same post is currently being generated."""
+
+
 class RevisionReworkService:
     """AI-доработка публикации в статусе REVISION."""
 
@@ -56,7 +60,10 @@ class RevisionReworkService:
         self.posts = PostService(session)
 
     async def rework(
-        self, post_id: uuid.UUID, actor: User | None = None
+        self, post_id: uuid.UUID, actor: User | None = None, *,
+        expected_revision_id: uuid.UUID | None = None,
+        expected_version_id: uuid.UUID | None = None,
+        expected_comment: str | None = None,
     ) -> tuple[Post, PostVersion, dict[str, Any]]:
         # Do not hold the post row lock during a model call. An advisory claim
         # prevents two workers from generating for the same post simultaneously.
@@ -70,7 +77,7 @@ class RevisionReworkService:
                 text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": key}
             )
             if not claimed:
-                raise PostStateError("AI-доработка этой публикации уже выполняется")
+                raise ReworkInProgress("AI-доработка этой публикации уже выполняется")
 
         post = await self.posts.get(post_id)
         if post.status != REVISION:
@@ -81,6 +88,12 @@ class RevisionReworkService:
         version = await self.posts.current_version(post_id)
         if version is None:
             raise PostStateError("У публикации нет версии")
+        if expected_revision_id is not None and (
+            revision.id != expected_revision_id
+            or version.id != expected_version_id
+            or revision.comment != expected_comment
+        ):
+            raise PostStateError("Пост или запрос изменились — устаревшая задача AI не выполнена")
         if self.runner is None:
             raise AIUnavailable(
                 "AI-провайдер не настроен: добавьте провайдера в Настройках → Провайдеры"

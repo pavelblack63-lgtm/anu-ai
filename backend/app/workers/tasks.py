@@ -62,6 +62,13 @@ def run_async(coro, *, timeout: float = DEFAULT_TASK_TIMEOUT_SECONDS) -> Any:
         return pool.submit(_runner).result()
 
 
+@celery_app.task(name="app.workers.tasks.process_revision_rework")
+def process_revision_rework() -> dict[str, Any]:
+    from app.services.auto_rework import process_rework_queue
+
+    return run_async(process_rework_queue())
+
+
 @celery_app.task(name="app.workers.tasks.ping")
 def ping() -> str:
     """Диагностическая задача: проверяет, что worker видит очередь."""

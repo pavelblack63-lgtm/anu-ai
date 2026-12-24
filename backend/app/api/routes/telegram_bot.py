@@ -174,20 +174,33 @@ async def telegram_webhook(
         )
 
     service = ApprovalBotService(session, bot)
+    resolved = await AppSettingsService(session).telegram()
+    owner_id = resolved.owner_user_id or settings.telegram_owner_user_id
+    recipients = await approval_recipients(session, owner_id)
+    allowed_ids = {chat_id for chat_id, _ in recipients}
+    # A Telegram token begins with the bot ID. Never persist its secret part.
+    bot_scope = resolved.bot_token.split(":", 1)[0] if resolved.bot_token else "default"
     try:
         result = await service.handle_update(
-            update, owner_telegram_id=settings.telegram_owner_user_id
+            update, owner_telegram_id=owner_id, allowed_user_ids=allowed_ids,
         )
+        if not result.get("handled") and isinstance(update.get("message"), dict):
+            result = await service.handle_text_update(
+                update, allowed_user_ids=allowed_ids | ({owner_id} if owner_id else set()),
+                bot_scope=bot_scope,
+            )
     except Exception as exc:
         raise _bot_error(exc) from exc
 
     await session.commit()
+    await service.confirm_text_update(result)
     return TelegramWebhookResultOut(
         handled=bool(result.get("handled")),
         reason=result.get("reason"),
         action=result.get("action"),
         post_id=result.get("post_id"),
         edit_error=result.get("edit_error"),
+        rework_status=result.get("rework_status"),
     )
 
 

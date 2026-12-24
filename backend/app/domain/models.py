@@ -900,6 +900,49 @@ class PostRevision(Base):
     post: Mapped[Post] = relationship(back_populates="revisions")
 
 
+class RevisionReworkJob(Base, TimestampMixin):
+    """Durable AI rework request for an exact revision and source version."""
+
+    __tablename__ = "revision_rework_jobs"
+    __table_args__ = (
+        UniqueConstraint("revision_id", "version_id", name="uq_rework_revision_version"),
+        Index("ix_rework_status_created", "status", "created_at"),
+        Index("ix_rework_post", "post_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    post_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("posts.id", ondelete="CASCADE"), nullable=False
+    )
+    revision_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("post_revisions.id", ondelete="CASCADE"), nullable=False
+    )
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("post_versions.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    comment: Mapped[str | None] = mapped_column(Text)
+    automatic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # queued | running | succeeded | failed | stale | disabled | rate_limited
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TelegramRevisionUpdate(Base):
+    """Deduplicate text updates within one bot account, in the same DB transaction."""
+
+    __tablename__ = "telegram_revision_updates"
+    bot_scope: Mapped[str] = mapped_column(String(64), primary_key=True)
+    update_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 # =====================================================================
 # Publishing Engine (Этап 9)
 # =====================================================================
