@@ -197,6 +197,16 @@ async def get_llm_adapter_current(
     return await resolve_llm_adapter(session, env_llm)
 
 
+async def get_embedding_adapter_current(
+    session: AsyncSession = Depends(get_session),
+    env_llm: LLMAdapter | None = Depends(get_llm_adapter),
+) -> LLMAdapter | None:
+    """Эмбеддинги — отдельный конфиг, независимо от текстового провайдера."""
+    from app.services.ai_runtime import resolve_llm_adapter
+
+    return await resolve_llm_adapter(session, env_llm, purpose="embeddings")
+
+
 def get_orchestrator(
     hermes: HttpHermesAdapter | None = Depends(get_hermes_adapter),
     llm: LLMAdapter | None = Depends(get_llm_adapter_current),

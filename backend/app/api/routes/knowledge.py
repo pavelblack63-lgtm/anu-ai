@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.errors import AdapterError
 from app.adapters.llm.base import LLMAdapter
-from app.api.deps import get_llm_adapter
+from app.api.deps import get_embedding_adapter_current
 from app.api.http_errors import adapter_error_to_http
 from app.api.rate_limit import rate_limit_ai
 from app.db.session import get_session
@@ -32,7 +32,7 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 async def ingest_document(
     data: KnowledgeDocumentCreate,
     session: AsyncSession = Depends(get_session),
-    llm: LLMAdapter | None = Depends(get_llm_adapter),
+    llm: LLMAdapter | None = Depends(get_embedding_adapter_current),
 ) -> KnowledgeIngestOut:
     """Сохраняет документ и чанки.
 
@@ -86,7 +86,7 @@ async def list_documents(
 async def search_knowledge(
     request: KnowledgeSearchRequest,
     session: AsyncSession = Depends(get_session),
-    llm: LLMAdapter | None = Depends(get_llm_adapter),
+    llm: LLMAdapter | None = Depends(get_embedding_adapter_current),
 ) -> list[KnowledgeSearchHitOut]:
     service = KnowledgeService(session, llm)
     try:

@@ -54,13 +54,7 @@ async def public_settings(
     settings = get_settings()
     provider_settings = AppSettingsService(session)
 
-    # LLM: конфиг из БД тоже считается настройкой (§10)
-    llm_db = False
-    try:
-        resolution = await ModelConfigService(session).resolve_chain("text")
-        llm_db = resolution.source == "database" or bool(resolution.chain)
-    except ModelConfigError:
-        llm_db = False
+    llm_source, _ = await ModelConfigService(session).text_configuration()
 
     search = await provider_settings.image_search()
     generation = await provider_settings.image_generation()
@@ -72,7 +66,7 @@ async def public_settings(
         environment=settings.environment,
         auth_required=settings.auth_required,
         hermes_enabled=settings.hermes_enabled,
-        llm_configured=llm_db or bool(settings.llm_base_url and settings.llm_api_key),
+        llm_configured=llm_source is not None,
         image_search_configured=search.configured,
         image_generation_configured=generation.configured,
         telegram_bot_configured=bool(settings.telegram_bot_enabled and telegram.bot_token),
@@ -83,21 +77,16 @@ async def public_settings(
 async def _llm_status(session: AsyncSession) -> LlmStatusOut:
     service = ModelConfigService(session)
     purposes: dict[str, str] = {}
-    configured = False
     for purpose in PURPOSES:
         try:
             resolution = await service.resolve_chain(purpose)
         except ModelConfigError:
             purposes[purpose] = "none"
             continue
-        source = "database" if resolution.chain else resolution.source
-        purposes[purpose] = source
-        if purpose in {"primary", "text"} and source != "none":
-            configured = True
+        purposes[purpose] = resolution.source if resolution.has_key else "none"
 
-    top = purposes.get("text") or purposes.get("primary") or "none"
-    source = "database" if "database" in purposes.values() else top
-    return LlmStatusOut(configured=configured, source=source, purposes=purposes)
+    configured = purposes["text"] != "none"
+    return LlmStatusOut(configured=configured, source=purposes["text"], purposes=purposes)
 
 
 @router.get(

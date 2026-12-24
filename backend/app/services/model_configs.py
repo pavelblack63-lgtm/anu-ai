@@ -25,6 +25,7 @@ import hashlib
 import time
 import uuid
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
@@ -87,6 +88,41 @@ class ResolvedModel:
     chain: list[ModelConfig]
 
 
+def _endpoint(value: str | None) -> str:
+    """Нормализуем только завершающий слэш; путь также часть доверенного endpoint."""
+    raw = (value or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(raw)
+        if (
+            parts.scheme not in {"http", "https"} or not parts.hostname
+            or parts.username is not None or parts.password is not None
+            or parts.query or parts.fragment
+        ):
+            return ""
+        # Некорректный порт тоже делает URL непригодным.
+        _ = parts.port
+    except ValueError:
+        return ""
+    return raw
+
+
+def env_llm_configuration(purpose: str) -> tuple[str, str, str]:
+    """Модель и целостная пара endpoint/key из одного семейства настроек."""
+    settings = get_settings()
+    model = getattr(settings, _ENV_MODEL_FIELDS[purpose], "") or ""
+    if purpose in {"primary", "text"}:
+        model = settings.llm_model_text or model
+    elif purpose == "embeddings":
+        model = settings.llm_model_embedding or model
+    if settings.anymodel_api_key:
+        if purpose in {"primary", "text"}:
+            model = settings.anymodel_text_model or model
+        elif purpose == "embeddings":
+            model = settings.anymodel_embedding_model or model
+        return _endpoint(settings.anymodel_base_url), settings.anymodel_api_key, model
+    return _endpoint(settings.llm_base_url), settings.llm_api_key, model
+
+
 def _fernet() -> Fernet:
     """Ключ шифрования выводится из SECRET_KEY (HKDF-подобно, через SHA-256)."""
     settings = get_settings()
@@ -124,12 +160,37 @@ class ModelConfigService:
             ) from exc
 
     def _resolve_key(self, config: ModelConfig) -> tuple[str | None, bool]:
-        """Ключ конфига или ключ из окружения (второе — с пометкой)."""
+        """Никогда не переносим ключ ENV на отличный endpoint/тип провайдера."""
+        base = _endpoint(config.base_url)
+        if not base:
+            return None, False
         if config.api_key_ciphertext:
             return self.decrypt_key(config.api_key_ciphertext), False
+
+        provider = PROVIDERS[config.provider]
+        # ENV-адаптер использует только OpenAI-compatible протокол.
+        # Для известных провайдеров не интерпретируем чужой endpoint как их собственный.
+        if provider["api"] != "openai":
+            return None, False
+        default = provider["base_url"]
+        if default and base != _endpoint(default):
+            return None, False
+
         settings = get_settings()
-        env_key = settings.anymodel_api_key or settings.llm_api_key
-        return (env_key or None), bool(env_key)
+        pairs = (
+            (settings.anymodel_base_url, settings.anymodel_api_key),
+            (settings.llm_base_url, settings.llm_api_key),
+        )
+        for env_url, key in pairs:
+            if key and base == _endpoint(env_url):
+                return key, True
+        return None, False
+
+    def has_usable_key(self, config: ModelConfig) -> bool:
+        try:
+            return bool(self._resolve_key(config)[0])
+        except ModelConfigError:
+            return False
 
     # --- CRUD -----------------------------------------------------------
 
@@ -156,9 +217,9 @@ class ModelConfigService:
             raise ModelConfigError("Сервис создан без сессии БД")
         self._validate(provider, purpose, priority)
 
-        resolved_base = base_url or PROVIDERS[provider]["base_url"]
-        if provider in {"custom", "hermes"} and not resolved_base:
-            raise ModelConfigError(f"Для провайдера {provider} обязателен base_url")
+        resolved_base = _endpoint(base_url or PROVIDERS[provider]["base_url"])
+        if not resolved_base:
+            raise ModelConfigError("Требуется корректный HTTP(S) base_url без учётных данных")
 
         ciphertext = hint = None
         if api_key:
@@ -238,6 +299,22 @@ class ModelConfigService:
         self._validate(provider, purpose, priority)
 
         api_key = fields.pop("api_key", None)
+        new_base = fields.get("base_url")
+        if new_base is not None:
+            normalized = _endpoint(new_base)
+            if not normalized:
+                raise ModelConfigError("Требуется корректный HTTP(S) base_url без учётных данных")
+            fields["base_url"] = normalized
+        else:
+            normalized = _endpoint(config.base_url)
+        if (
+            config.api_key_ciphertext
+            and (normalized != _endpoint(config.base_url) or provider != config.provider)
+            and not api_key
+        ):
+            raise ModelConfigError(
+                "При изменении провайдера или base_url укажите новый API-ключ"
+            )
         if api_key:
             config.api_key_ciphertext, config.api_key_hint = self.encrypt_key(api_key)
 
@@ -266,29 +343,10 @@ class ModelConfigService:
 
     async def text_configuration(self) -> tuple[str | None, str | None]:
         """Конфигурация текстового runtime без сетевого запроса и раскрытия ключа."""
-        settings = get_settings()
-        try:
-            text = await self.resolve_chain("text")
-            embeddings = await self.resolve_chain("embeddings")
-            text_config = text.chain[0] if text.chain else None
-            embed_config = embeddings.chain[0] if embeddings.chain else None
-            primary = text_config or embed_config
-            if primary:
-                key = (self.decrypt_key(primary.api_key_ciphertext)
-                       if primary.api_key_ciphertext
-                       else (settings.llm_api_key or settings.anymodel_api_key))
-                model = text_config.model if text_config else primary.model
-                if primary.base_url and key and model:
-                    return "database", model
-        except ModelConfigError:
-            # Runtime get_llm_adapter_current также переходит на ENV.
-            pass
-        if settings.anymodel_api_key:
-            base, key = settings.anymodel_base_url, settings.anymodel_api_key
-            model = settings.anymodel_text_model or settings.llm_model_text
-        else:
-            base, key, model = settings.llm_base_url, settings.llm_api_key, settings.llm_model_text
-        return ("env", model) if base and key and model else (None, None)
+        resolved = await self.resolve_chain("text")
+        if resolved.has_key and resolved.model and resolved.base_url:
+            return resolved.source, resolved.model
+        return None, None
 
     async def resolve_chain(self, purpose: str) -> ResolvedModel:
         """Цепочка моделей для назначения: БД → окружение → пусто."""
@@ -300,29 +358,28 @@ class ModelConfigService:
             configs = await self.list_configs(purpose=purpose, enabled=True)
 
         if configs:
+            primary = configs[0]
+            supported = (
+                purpose not in {"text", "embeddings"}
+                or PROVIDERS[primary.provider]["api"] == "openai"
+            )
             return ResolvedModel(
                 purpose=purpose,
                 source="database",
-                model=configs[0].model,
-                base_url=configs[0].base_url,
-                has_key=bool(configs[0].api_key_ciphertext)
-                or bool(get_settings().anymodel_api_key or get_settings().llm_api_key),
+                model=primary.model,
+                base_url=_endpoint(primary.base_url) or None,
+                has_key=supported and self.has_usable_key(primary),
                 chain=configs,
             )
 
-        settings = get_settings()
-        env_model = getattr(settings, _ENV_MODEL_FIELDS[purpose], "") or ""
-        if not env_model and purpose in {"primary", "text"}:
-            env_model = settings.llm_model_text
-        base_url = settings.anymodel_base_url or settings.llm_base_url
-        has_key = bool(settings.anymodel_api_key or settings.llm_api_key)
-        if env_model and base_url:
+        base_url, key, model = env_llm_configuration(purpose)
+        if model and base_url:
             return ResolvedModel(
                 purpose=purpose,
                 source="env",
-                model=env_model,
+                model=model,
                 base_url=base_url,
-                has_key=has_key,
+                has_key=bool(key),
                 chain=[],
             )
         return ResolvedModel(
@@ -333,18 +390,32 @@ class ModelConfigService:
 
     async def test_connection(self, config: ModelConfig) -> dict:
         """Реальный запрос к провайдеру: список моделей по ключу конфига."""
-        api_key, uses_env = self._resolve_key(config)
+        if (
+            config.purpose in {"text", "embeddings"}
+            and PROVIDERS[config.provider]["api"] != "openai"
+        ):
+            return {
+                "ok": False,
+                "status_code": None,
+                "latency_ms": 0,
+                "detail": "Для text/embeddings требуется OpenAI-compatible endpoint",
+                "uses_env_key": False,
+            }
+        try:
+            api_key, uses_env = self._resolve_key(config)
+        except ModelConfigError:
+            api_key, uses_env = None, False
         if not api_key:
             return {
                 "ok": False,
                 "status_code": None,
                 "latency_ms": 0,
-                "detail": "Нет API-ключа: ни в конфиге, ни в окружении",
+                "detail": "Нет API-ключа для этого endpoint или ключ недоступен",
                 "uses_env_key": False,
             }
 
         api_kind = PROVIDERS[config.provider]["api"]
-        base = (config.base_url or "").rstrip("/")
+        base = _endpoint(config.base_url)
         headers: dict[str, str] = {}
         params: dict[str, str] = {}
         if api_kind == "anthropic":
@@ -383,6 +454,6 @@ class ModelConfigService:
             "ok": False,
             "status_code": response.status_code,
             "latency_ms": latency,
-            "detail": f"HTTP {response.status_code}: {response.text[:200]}",
+            "detail": f"HTTP {response.status_code} от провайдера",
             "uses_env_key": uses_env,
         }

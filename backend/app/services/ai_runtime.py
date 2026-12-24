@@ -31,19 +31,11 @@ def prompts_dir() -> Path:
 def build_env_llm_adapter() -> RecordingLLMAdapter | None:
     """Прямой LLM-провайдер из `.env` (fallback, ADR-006)."""
     settings = get_settings()
-    # Пару base_url/api_key нельзя собирать из разных провайдеров: иначе
-    # ключ одного уходит на endpoint другого (реальный 401 от чужого API).
-    if settings.anymodel_api_key:
-        base_url = settings.anymodel_base_url
-        api_key = settings.anymodel_api_key
-        text_model = settings.anymodel_text_model or settings.llm_model_text
-        embedding_model = settings.anymodel_embedding_model or settings.llm_model_embedding
-    else:
-        base_url = settings.llm_base_url
-        api_key = settings.llm_api_key
-        text_model = settings.llm_model_text
-        embedding_model = settings.llm_model_embedding
-    if not base_url or not api_key:
+    from app.services.model_configs import env_llm_configuration
+
+    base_url, api_key, text_model = env_llm_configuration("text")
+    _, _, embedding_model = env_llm_configuration("embeddings")
+    if not base_url or not api_key or not (text_model or embedding_model):
         return None
     inner = OpenAICompatibleAdapter(
         base_url,
@@ -57,49 +49,39 @@ def build_env_llm_adapter() -> RecordingLLMAdapter | None:
 
 
 async def resolve_llm_adapter(
-    session: AsyncSession, env_llm: LLMAdapter | None = None
+    session: AsyncSession, env_llm: LLMAdapter | None = None, *, purpose: str = "text"
 ) -> LLMAdapter | None:
-    """Адаптер по настройкам из БД, иначе — из окружения (§10)."""
+    """Независимый адаптер назначения; не смешиваем параметры text/embeddings."""
     from app.services.model_configs import ModelConfigError, ModelConfigService
 
     service = ModelConfigService(session)
     try:
-        text_chain = await service.resolve_chain("text")
-        embed_chain = await service.resolve_chain("embeddings")
+        resolved = await service.resolve_chain(purpose)
     except ModelConfigError:
-        return env_llm
-
-    text_config = text_chain.chain[0] if text_chain.chain else None
-    embed_config = embed_chain.chain[0] if embed_chain.chain else None
-    if text_config is None and embed_config is None:
-        return env_llm
-
-    primary = text_config or embed_config
-    assert primary is not None
+        return None
+    if not resolved.chain:
+        if env_llm is not None and not hasattr(env_llm, "text_model"):
+            # Внешний реализационный адаптер может не раскрывать имя модели.
+            return env_llm
+        return env_llm if resolved.has_key and resolved.model else None
+    if not resolved.has_key or not resolved.base_url or not resolved.model:
+        return None
+    config = resolved.chain[0]
     try:
-        api_key = (
-            service.decrypt_key(primary.api_key_ciphertext)
-            if primary.api_key_ciphertext
-            else (get_settings().llm_api_key or get_settings().anymodel_api_key)
-        )
+        api_key, _ = service._resolve_key(config)
     except ModelConfigError:
-        return env_llm
-    if not primary.base_url or not api_key:
-        return env_llm
-
+        return None
+    if not api_key:
+        return None
     inner = OpenAICompatibleAdapter(
-        primary.base_url,
+        resolved.base_url,
         api_key,
-        text_model=text_config.model if text_config else primary.model,
-        embedding_model=(
-            embed_config.model
-            if embed_config
-            else (text_config.model if text_config else primary.model)
-        ),
-        timeout=primary.timeout_seconds,
+        text_model=resolved.model if purpose == "text" else "",
+        embedding_model=resolved.model if purpose == "embeddings" else "",
+        timeout=config.timeout_seconds,
         extra_body=get_settings().llm_extra_body,
     )
-    return RecordingLLMAdapter(inner, purpose=primary.purpose)
+    return RecordingLLMAdapter(inner, purpose=purpose)
 
 
 def build_hermes_adapter() -> HttpHermesAdapter:

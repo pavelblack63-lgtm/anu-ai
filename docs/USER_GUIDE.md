@@ -97,7 +97,8 @@ curl -X POST http://127.0.0.1:8000/api/v1/import -H 'Content-Type: application/j
 1. **`.env`** (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_TEXT`,
    `LLM_PRIMARY_MODEL`, `LLM_GENERATION_MODEL`, `LLM_RESEARCH_MODEL`,
    `LLM_CLASSIFICATION_MODEL`, `LLM_EMBEDDINGS_MODEL`, `LLM_VISION_MODEL`,
-   `LLM_FACT_CHECK_MODEL`, либо `ANYMODEL_*`) — работает всегда.
+   `LLM_FACT_CHECK_MODEL`, либо `ANYMODEL_*`) — используется, когда нет конфига
+   БД для назначения.
 2. **`model_configs` через `/api/v1/models`** — перекрывает `.env` для своего
    назначения. Требует роли OWNER: ключи провайдеров — секреты.
 
@@ -128,8 +129,14 @@ curl -s http://127.0.0.1:8000/api/v1/models/resolve/text
 
 Включённый конфиг из БД **управляет реальными вызовами**: приложение берёт из него
 `base_url`, модель, ключ и таймаут; `.env` используется как fallback, когда в БД
-ничего не настроено. Поэтому для боевых ключей достаточно завести конфиг с
-`purpose=text` (и отдельно `purpose=embeddings` для RAG).
+ничего не настроено. Если DB-конфиг существует, но ключ отсутствует или
+не расшифровывается, вызов не выполняется; ключ из ENV можно использовать только
+для совпадающего HTTP(S) endpoint и типа провайдера. Сохранённый ключ не
+переносится при изменении endpoint: необходимо явно указать новый ключ.
+Для боевых ключей достаточно завести конфиг с `purpose=text` (и отдельно
+`purpose=embeddings` для RAG). Эти назначения не делят ключи и endpoint.
+Текущий прямой текстовый/embedding-адаптер поддерживает OpenAI-compatible API;
+для нативных Anthropic/Gemini требуется отдельный совместимый шлюз.
 
 Telegram-бот согласования и публикация настраиваются там же, в карточках
 «Telegram-бот согласования» и «Публикация в Telegram»:
