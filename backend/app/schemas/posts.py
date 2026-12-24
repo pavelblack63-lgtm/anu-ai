@@ -99,6 +99,13 @@ class ScheduleRequest(BaseModel):
     scheduled_at: datetime
 
 
+class ApprovalRequest(BaseModel):
+    """Версия и адресат, показанные владельцу в Dashboard."""
+
+    expected_version_id: uuid.UUID
+    expected_telegram_target: str = Field(min_length=1, max_length=255)
+
+
 class RejectRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 

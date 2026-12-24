@@ -51,6 +51,7 @@ import type {
   Post,
   PublishCheck,
   PublishJob,
+  PublishingStatus,
   Rubric,
   Segment,
 } from "@/types";
@@ -93,6 +94,12 @@ export function PostsPage() {
     staleTime: 30_000,
   });
   const channelId = channels.data?.[0]?.id;
+
+  const publishingTarget = useQuery({
+    queryKey: ["publishing-status"],
+    queryFn: () => apiRequest<PublishingStatus>("/publishing/status"),
+    enabled: isOwner,
+  });
 
   const rubrics = useQuery({
     queryKey: ["rubrics"],
@@ -155,10 +162,23 @@ export function PostsPage() {
   });
 
   const approve = useMutation({
-    mutationFn: (id: string) =>
-      apiRequest<Post>(`/posts/${id}/approve`, { method: "POST" }),
+    mutationFn: (post: Post) => {
+      const versionId = post.current_version?.id;
+      const target = publishingTarget.data?.channel;
+      if (!versionId || !target) {
+        throw new Error("Не удалось определить версию или адресат Telegram.");
+      }
+      return apiRequest<Post>(`/posts/${post.id}/approve`, {
+        method: "POST",
+        body: { expected_version_id: versionId, expected_telegram_target: target },
+      });
+    },
     onSuccess: () => onOk("Публикация одобрена владельцем."),
-    onError,
+    onError: (error) => {
+      onError(error);
+      queryClient.invalidateQueries({ queryKey: ["publishing-status"] });
+      refresh();
+    },
   });
 
   const reject = useMutation({
@@ -536,9 +556,13 @@ export function PostsPage() {
                             <>
                               <Button
                                 size="sm"
-                                onClick={() => approve.mutate(post.id)}
+                                onClick={() => approve.mutate(post)}
+                                disabled={approve.isPending || !publishingTarget.data?.channel || !post.current_version}
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" /> Одобрить
+                                {publishingTarget.data?.channel
+                                  ? ` для ${publishingTarget.data.channel}`
+                                  : " (канал не настроен)"}
                               </Button>
                               <Button
                                 size="sm"

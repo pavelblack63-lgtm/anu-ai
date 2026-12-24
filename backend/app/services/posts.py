@@ -481,10 +481,15 @@ class PostService:
 
         try:
             telegram_target = await AppSettingsService(self.session).publishing_target()
+            expected_target = (
+                normalize_publish_target(expected_telegram_target)
+                if expected_telegram_target is not None
+                else None
+            )
         except AppSettingsError as exc:
             raise PostStateError(str(exc)) from exc
 
-        if expected_telegram_target is not None and telegram_target != expected_telegram_target:
+        if expected_target is not None and telegram_target != expected_target:
             raise PostStateError(
                 "Адресат Telegram изменился — создайте новую версию в Dashboard и согласуйте заново"
             )

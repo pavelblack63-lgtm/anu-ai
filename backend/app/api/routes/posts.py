@@ -18,6 +18,7 @@ from app.db.session import get_session
 from app.domain.models import Post, User
 from app.schemas.posts import (
     ApprovalOut,
+    ApprovalRequest,
     PostCreate,
     PostOut,
     PostRevisionOut,
@@ -163,6 +164,7 @@ async def submit_post(post_id: uuid.UUID, session: AsyncSession = Depends(get_se
 @router.post("/{post_id}/approve", response_model=PostOut, summary="Одобрить (OWNER)")
 async def approve_post(
     post_id: uuid.UUID,
+    payload: ApprovalRequest | None = None,
     owner: User = Depends(require_owner),
     session: AsyncSession = Depends(get_session),
 ) -> PostOut:
@@ -170,7 +172,12 @@ async def approve_post(
     try:
         before = await service.get(post_id)
         auto_time_assigned = before.scheduled_at is None
-        approval = await service.approve(post_id, owner)
+        approval = await service.approve(
+            post_id,
+            owner,
+            expected_version_id=payload.expected_version_id if payload else None,
+            expected_telegram_target=payload.expected_telegram_target if payload else None,
+        )
         # Время уже выбрано согласованием (автослот в approve) → APPROVED → SCHEDULED.
         # Сбой перехода не скрываем: попадёт в лог и в detail аудита.
         auto_schedule_error: str | None = None
