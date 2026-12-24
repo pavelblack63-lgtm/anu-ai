@@ -223,11 +223,25 @@ export function DashboardPage() {
                     : hermes.data?.status ?? "недоступен"}
               </span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">LLM-провайдер</span>
-              <Badge variant={data.status.llm_configured ? "success" : "warning"}>
-                {data.status.llm_configured ? "настроен" : "не настроен"}
-              </Badge>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Текстовая LLM</span>
+                <Badge variant={data.status.llm_configured ? "success" : "warning"}>
+                  {data.status.llm_configured ? "настроена" : "не настроена"}
+                </Badge>
+              </div>
+              {data.status.llm_model ? (
+                <p className="break-all text-xs text-muted-foreground">
+                  {data.status.llm_model}
+                  {data.status.llm_source === "database" ? " · из базы" : " · из .env"}
+                </p>
+              ) : null}
+              {data.status.llm_configured ? (
+                <p className="text-xs text-muted-foreground">
+                  Соединение здесь не проверяется.{" "}
+                  <Link to="/models" className="underline underline-offset-2">Модели</Link>
+                </p>
+              ) : null}
             </div>
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Аутентификация</span>
