@@ -117,6 +117,11 @@ class FakeBot:
         return None
 
 
+@pytest.fixture(autouse=True)
+def configured_publish_target(monkeypatch):
+    monkeypatch.setattr(get_settings(), "telegram_publish_channel", "@test")
+
+
 async def _channel(session) -> Channel:
     channel = Channel(telegram_id=1224099327, title="MANU", channel_type="public_channel")
     session.add(channel)
@@ -185,6 +190,8 @@ async def test_notify_sends_keyboard_and_persists(db_session) -> None:
     assert notification.message_id == 501
     assert len(notification.callback_token) >= 32
     assert "Капсула" in bot.sent[0]["text"]
+    assert "Адресат: @test" in bot.sent[0]["text"]
+    assert notification.telegram_target == "@test"
     keyboard = bot.sent[0]["reply_markup"]["inline_keyboard"]
     assert keyboard[0][0]["callback_data"].startswith("approve:")
     assert keyboard[1][1]["url"] == "http://localhost:5173"
@@ -434,6 +441,50 @@ async def test_notify_requires_in_review(db_session) -> None:
 # =====================================================================
 
 
+async def test_callback_does_not_confirm_changed_target(db_session, monkeypatch) -> None:
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    assert notification.telegram_target == "@test"
+    monkeypatch.setattr(get_settings(), "telegram_publish_channel", "@changed")
+
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=555), owner_telegram_id=555
+    )
+    assert not result["handled"]
+    assert notification.status == "expired"
+    assert post.status == "IN_REVIEW"
+    assert await PostService(db_session).active_approval(post.id) is None
+    assert "Адресат Telegram изменился" in bot.edits[-1]["text"]
+
+
+async def test_callback_rejects_legacy_card_without_target(db_session) -> None:
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    notification.telegram_target = None
+    await db_session.flush()
+
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=555), owner_telegram_id=555
+    )
+    assert not result["handled"]
+    assert result["reason"] == "missing_target"
+    assert notification.status == "expired"
+    assert post.status == "IN_REVIEW"
+    assert await PostService(db_session).active_approval(post.id) is None
+
+
 async def test_callback_approve_by_owner(db_session) -> None:
     channel = await _channel(db_session)
     owner = await _owner(db_session)
@@ -624,6 +675,75 @@ async def test_callback_stale_version_not_approved(db_session) -> None:
     assert post.status == "DRAFT"
 
 
+async def test_callback_sees_new_version_after_waiting_for_post_lock(
+    db_session, monkeypatch
+) -> None:
+    import asyncio
+
+    from app.db.session import get_session_factory
+
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    notification = await ApprovalBotService(db_session, bot).notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    post_id, callback_token = post.id, notification.callback_token
+    await db_session.commit()
+
+    entered = asyncio.Event()
+    real_lock = PostService.get_for_update
+    async with get_session_factory()() as editor, get_session_factory()() as reviewer:
+        # Keep v2 uncommitted until the callback has reached the state lock.
+        posts = PostService(editor)
+        await posts.update_content(post_id, content="Текст V2")
+        await posts.submit(post_id)
+
+        async def signal_lock(self, locked_post_id):
+            if self.session is reviewer:
+                entered.set()
+            return await real_lock(self, locked_post_id)
+
+        monkeypatch.setattr(PostService, "get_for_update", signal_lock)
+        task = asyncio.create_task(ApprovalBotService(reviewer, bot).handle_update(
+            _callback(callback_token, from_id=555), owner_telegram_id=555
+        ))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            await editor.commit()
+            result = await asyncio.wait_for(task, 5)
+            await reviewer.commit()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    assert result["handled"] is False
+    assert result["reason"] == "stale_version"
+    await db_session.refresh(post)
+    assert post.status == "IN_REVIEW"
+    assert await PostService(db_session).active_approval(post_id) is None
+
+
+async def test_review_transitions_reject_expected_old_version(db_session) -> None:
+    from app.services.posts import PostStateError
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    posts = PostService(db_session)
+    old = await posts.current_version(post.id)
+    await posts.update_content(post.id, content="Текст V2")
+    await posts.submit(post.id)
+
+    for action in (posts.approve, posts.reject, posts.request_revision):
+        with pytest.raises(PostStateError, match="Версия изменилась"):
+            await action(post.id, owner, expected_version_id=old.id)
+    assert post.status == "IN_REVIEW"
+    assert await posts.active_approval(post.id) is None
+
+
 async def test_callback_already_processed(db_session) -> None:
     channel = await _channel(db_session)
     await _owner(db_session)
@@ -677,6 +797,7 @@ def bot_overrides(monkeypatch):
         telegram_owner_user_id=555,
         telegram_dashboard_url="http://localhost:5173",
         telegram_webhook_url="https://example.test/api/v1/telegram/webhook",
+        telegram_publish_channel="@test",
     )
     monkeypatch.setattr(telegram_routes, "get_settings", lambda: forced)
     # Настройки теперь разрешаются через app_settings (БД → .env)

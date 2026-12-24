@@ -28,6 +28,12 @@ from app.services.posts import (
 )
 
 
+@pytest.fixture(autouse=True)
+def configured_publish_target(monkeypatch):
+    # Согласование тестового адресата; без токена и реальной отправки.
+    monkeypatch.setattr(get_settings(), "telegram_publish_channel", "@test")
+
+
 async def _channel(session) -> Channel:
     channel = Channel(telegram_id=1224099327, title="MANU", channel_type="public_channel")
     session.add(channel)
@@ -279,6 +285,41 @@ async def test_publish_blocked_raises(db_session) -> None:
 # =====================================================================
 # API
 # =====================================================================
+
+
+async def test_dashboard_approval_rejects_stale_displayed_target_or_version(
+    db_session, api_client
+) -> None:
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    service = PostService(db_session)
+    post, initial = await service.create(channel_id=channel.id, title="Т", content="A")
+    await service.submit(post.id)
+    _, latest = await service.update_content(post.id, content="B")
+    await service.submit(post.id)
+    await db_session.commit()
+    url = f"/api/v1/posts/{post.id}/approve"
+    headers = _auth(_token(owner))
+
+    stale_version = await api_client.post(
+        url, json={"expected_version_id": str(initial.id), "expected_telegram_target": "@test"},
+        headers=headers,
+    )
+    assert stale_version.status_code == 409
+    wrong_target = await api_client.post(
+        url, json={"expected_version_id": str(latest.id), "expected_telegram_target": "@other"},
+        headers=headers,
+    )
+    assert wrong_target.status_code == 409
+    assert await service.active_approval(post.id) is None
+
+    correct = await api_client.post(
+        url, json={"expected_version_id": str(latest.id), "expected_telegram_target": "@TEST"},
+        headers=headers,
+    )
+    assert correct.status_code == 200, correct.text
+    assert correct.json()["approval"]["telegram_target"] == "@test"
+    assert correct.json()["approval"]["post_version_id"] == str(latest.id)
 
 
 async def test_posts_api_flow(db_session, api_client) -> None:

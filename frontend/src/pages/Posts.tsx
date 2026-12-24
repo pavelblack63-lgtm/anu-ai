@@ -23,6 +23,7 @@ import {
   PageHeader,
 } from "@/components/shared";
 import { TelegramPreview } from "@/components/TelegramPreview";
+import { FactCheckPanel, factCheckAllowsApproval, factCheckLabel } from "@/components/FactCheckPanel";
 import { VersionDiff } from "@/components/VersionDiff";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,9 +52,22 @@ import type {
   Post,
   PublishCheck,
   PublishJob,
+  PublishingStatus,
   Rubric,
   Segment,
 } from "@/types";
+
+function reworkLabel(status: string): string {
+  return ({
+    queued: "AI: в очереди",
+    running: "AI: дорабатывается",
+    succeeded: "AI: завершено",
+    failed: "AI: ошибка, можно повторить",
+    stale: "AI: запрос устарел",
+    disabled: "AI: автодоработка отключена",
+    rate_limited: "AI: лимит исчерпан",
+  } as Record<string, string>)[status] ?? status;
+}
 
 function statusVariant(status: string) {
   if (status === "APPROVED" || status === "SCHEDULED") return "success" as const;
@@ -82,6 +96,7 @@ export function PostsPage() {
   const [scheduledAt, setScheduledAt] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [versionsFor, setVersionsFor] = useState<string | null>(null);
+  const [factCheckingFor, setFactCheckingFor] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(
     null,
   );
@@ -93,6 +108,12 @@ export function PostsPage() {
     staleTime: 30_000,
   });
   const channelId = channels.data?.[0]?.id;
+
+  const publishingTarget = useQuery({
+    queryKey: ["publishing-status"],
+    queryFn: () => apiRequest<PublishingStatus>("/publishing/status"),
+    enabled: isOwner,
+  });
 
   const rubrics = useQuery({
     queryKey: ["rubrics"],
@@ -109,7 +130,13 @@ export function PostsPage() {
       apiRequest<Post[]>("/posts", {
         params: { status: statusFilter || undefined, limit: 100 },
       }),
+    refetchInterval: (query) =>
+      query.state.data?.some((post) => ["queued", "running"].includes(post.rework_job?.status ?? ""))
+        ? 5000
+        : false,
   });
+
+  const checkingPost = posts.data?.find((post) => post.id === factCheckingFor);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["posts"] });
@@ -155,10 +182,23 @@ export function PostsPage() {
   });
 
   const approve = useMutation({
-    mutationFn: (id: string) =>
-      apiRequest<Post>(`/posts/${id}/approve`, { method: "POST" }),
+    mutationFn: (post: Post) => {
+      const versionId = post.current_version?.id;
+      const target = publishingTarget.data?.channel;
+      if (!versionId || !target) {
+        throw new Error("Не удалось определить версию или адресат Telegram.");
+      }
+      return apiRequest<Post>(`/posts/${post.id}/approve`, {
+        method: "POST",
+        body: { expected_version_id: versionId, expected_telegram_target: target },
+      });
+    },
     onSuccess: () => onOk("Публикация одобрена владельцем."),
-    onError,
+    onError: (error) => {
+      onError(error);
+      queryClient.invalidateQueries({ queryKey: ["publishing-status"] });
+      refresh();
+    },
   });
 
   const reject = useMutation({
@@ -184,16 +224,19 @@ export function PostsPage() {
         method: "POST",
         body: { comment },
       }),
-    onSuccess: () => onOk("Публикация возвращена на доработку."),
+    onSuccess: (post) => onOk(
+      post.rework_job ? reworkLabel(post.rework_job.status) : "Публикация возвращена на доработку."
+    ),
     onError,
   });
 
   const rework = useMutation({
     mutationFn: (id: string) =>
       apiRequest<Post>(`/posts/${id}/rework`, { method: "POST" }),
-    onSuccess: () =>
-      onOk("AI создал новую версию и вернул публикацию на согласование."),
-    onError,
+    onSuccess: (post) => onOk(
+      post.rework_job ? reworkLabel(post.rework_job.status) : "Запрос на доработку сохранён."
+    ),
+    onError: (error) => { onError(error); refresh(); },
   });
 
   const saveEdit = useMutation({
@@ -393,6 +436,16 @@ export function PostsPage() {
         </Card>
       ) : null}
 
+      {checkingPost?.current_version && (
+        <FactCheckPanel
+          key={checkingPost.current_version.id}
+          post={checkingPost}
+          version={checkingPost.current_version}
+          onSaved={refresh}
+          onClose={() => setFactCheckingFor(null)}
+        />
+      )}
+
       <Card>
         <CardContent className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -463,6 +516,17 @@ export function PostsPage() {
                         <Badge variant={statusVariant(post.status)}>
                           {post.status}
                         </Badge>
+                        {post.approval?.status === "active" ? (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Адресат: {post.approval.telegram_target ?? "не зафиксирован; согласуйте заново"}
+                          </p>
+                        ) : null}
+                        {post.rework_job ? (
+                          <p className="mt-1 max-w-[16rem] text-xs text-muted-foreground">
+                            {reworkLabel(post.rework_job.status)}
+                            {post.rework_job.error ? `: ${post.rework_job.error}` : ""}
+                          </p>
+                        ) : null}
                         {post.status === "REVISION" && post.revision_comment ? (
                           <p className="mt-1 max-w-[16rem] text-xs text-amber-700 dark:text-amber-400">
                             ↩️ {post.revision_comment}
@@ -471,6 +535,10 @@ export function PostsPage() {
                       </TableCell>
                       <TableCell className="text-sm">
                         v{post.current_version?.version_number ?? "—"}
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {factCheckLabel(post.current_version)}
+                          {post.fact_check_required === false ? " (необязательно)" : ""}
+                        </p>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {formatDate(post.scheduled_at)}
@@ -498,12 +566,22 @@ export function PostsPage() {
                               <Pencil className="h-3.5 w-3.5" /> Редактировать
                             </Button>
                           ) : null}
+                          {canEdit && post.current_version &&
+                          !["PUBLISHED", "PUBLISHING", "CANCELLED"].includes(post.status) ? (
+                            <Button size="sm" variant="outline"
+                              onClick={() => setFactCheckingFor(post.id)}>
+                              Проверка фактов
+                            </Button>
+                          ) : null}
                           {post.status === "REVISION" && canEdit ? (
                             <Button
                               size="sm"
                               variant="secondary"
                               onClick={() => rework.mutate(post.id)}
-                              disabled={rework.isPending}
+                              disabled={rework.isPending || (
+                                post.rework_job?.version_id === post.current_version?.id &&
+                                ["queued", "running"].includes(post.rework_job?.status ?? "")
+                              )}
                             >
                               <Sparkles className="h-3.5 w-3.5" /> Доработать с AI
                             </Button>
@@ -522,7 +600,7 @@ export function PostsPage() {
                             <Button
                               size="sm"
                               onClick={() => publish.mutate(post.id)}
-                              disabled={publish.isPending}
+                              disabled={publish.isPending || !factCheckAllowsApproval(post)}
                             >
                               <Upload className="h-3.5 w-3.5" /> Опубликовать
                             </Button>
@@ -531,9 +609,13 @@ export function PostsPage() {
                             <>
                               <Button
                                 size="sm"
-                                onClick={() => approve.mutate(post.id)}
+                                onClick={() => approve.mutate(post)}
+                                disabled={approve.isPending || !publishingTarget.data?.channel || !post.current_version || !factCheckAllowsApproval(post)}
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" /> Одобрить
+                                {publishingTarget.data?.channel
+                                  ? ` для ${publishingTarget.data.channel}`
+                                  : " (канал не настроен)"}
                               </Button>
                               <Button
                                 size="sm"

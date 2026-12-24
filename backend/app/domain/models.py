@@ -724,6 +724,15 @@ class PostVersion(Base):
     # Список id медиа (media_assets.id) в порядке публикации
     media_ids: Mapped[list | None] = mapped_column(JSONB)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Verification metadata is version-bound and does not change content.
+    fact_check_status: Mapped[str | None] = mapped_column(String(16))
+    fact_check_hash: Mapped[str | None] = mapped_column(String(64))
+    fact_check_report: Mapped[dict | None] = mapped_column(JSONB)
+    fact_check_advice: Mapped[dict | None] = mapped_column(JSONB)
+    fact_checked_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    fact_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -768,6 +777,8 @@ class Approval(Base):
     channel_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
     )
+    # Фактический адресат Telegram; NULL означает, что старый адресат неизвестен.
+    telegram_target: Mapped[str | None] = mapped_column(Text)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # active | invalidated
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
@@ -803,6 +814,8 @@ class TelegramApprovalMessage(Base, TimestampMixin):
     post_version_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("post_versions.id", ondelete="CASCADE"), nullable=False
     )
+    # Адресат показан на карточке; NULL у прежних или ненастроенных карточек.
+    telegram_target: Mapped[str | None] = mapped_column(Text)
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     message_id: Mapped[int | None] = mapped_column(BigInteger)
     callback_token: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -887,6 +900,49 @@ class PostRevision(Base):
     post: Mapped[Post] = relationship(back_populates="revisions")
 
 
+class RevisionReworkJob(Base, TimestampMixin):
+    """Durable AI rework request for an exact revision and source version."""
+
+    __tablename__ = "revision_rework_jobs"
+    __table_args__ = (
+        UniqueConstraint("revision_id", "version_id", name="uq_rework_revision_version"),
+        Index("ix_rework_status_created", "status", "created_at"),
+        Index("ix_rework_post", "post_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    post_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("posts.id", ondelete="CASCADE"), nullable=False
+    )
+    revision_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("post_revisions.id", ondelete="CASCADE"), nullable=False
+    )
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("post_versions.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    comment: Mapped[str | None] = mapped_column(Text)
+    automatic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # queued | running | succeeded | failed | stale | disabled | rate_limited
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TelegramRevisionUpdate(Base):
+    """Deduplicate text updates within one bot account, in the same DB transaction."""
+
+    __tablename__ = "telegram_revision_updates"
+    bot_scope: Mapped[str] = mapped_column(String(64), primary_key=True)
+    update_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 # =====================================================================
 # Publishing Engine (Этап 9)
 # =====================================================================
@@ -916,6 +972,8 @@ class PublishJob(Base, TimestampMixin):
     channel_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
     )
+    # Фактический адресат Telegram; NULL означает, что старый адресат неизвестен.
+    telegram_target: Mapped[str | None] = mapped_column(Text)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(
         String(64), nullable=False, unique=True, index=True

@@ -230,6 +230,7 @@ export interface PublishJob {
   post_id: string;
   approval_id: string | null;
   channel_id: string;
+  telegram_target: string | null;
   content_hash: string;
   status: string;
   attempt: number;
@@ -251,6 +252,9 @@ export interface DailyPublish {
 export interface JobBrief {
   id: string;
   post_id: string;
+  post_title: string | null;
+  telegram_target: string | null;
+  started_at: string | null;
   status: string;
   error: string | null;
   created_at: string;
@@ -339,6 +343,20 @@ export interface PostVersion {
   editor_doc: Record<string, unknown> | null;
   media_ids: string[] | null;
   content_hash: string;
+  fact_check_status?: "passed" | "blocked" | null;
+  fact_check_report?: {
+    notes?: string;
+    no_factual_claims?: boolean;
+    source_urls?: string[];
+  } | null;
+  fact_check_advice?: {
+    status: string;
+    findings: { claim: string; status: string; source?: string | null;
+      reason?: string | null; recommendation?: string | null }[];
+    verdict: string;
+  } | null;
+  fact_checked_by_id?: string | null;
+  fact_checked_at?: string | null;
   created_by_id: string | null;
   created_at: string;
 }
@@ -351,10 +369,23 @@ export interface Approval {
   approved_at: string;
   content_hash: string;
   channel_id: string;
+  telegram_target: string | null;
   scheduled_at: string | null;
   status: string;
   invalidated_reason: string | null;
   invalidated_at: string | null;
+}
+
+export interface RevisionReworkJob {
+  id: string;
+  revision_id: string;
+  version_id: string;
+  status: string;
+  error: string | null;
+  attempts: number;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
 }
 
 export interface Post {
@@ -374,6 +405,8 @@ export interface Post {
   updated_at: string;
   current_version: PostVersion | null;
   approval: Approval | null;
+  fact_check_required?: boolean;
+  rework_job?: RevisionReworkJob | null;
 }
 
 export interface PostRevision {

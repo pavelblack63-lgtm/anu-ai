@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from functools import lru_cache
 from pathlib import Path
 
@@ -16,7 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.hermes.http_adapter import HttpHermesAdapter
 from app.adapters.llm.base import LLMAdapter
-from app.adapters.llm.openai_compatible import OpenAICompatibleAdapter
 from app.adapters.media.anymodel import AnymodelImageAdapter
 from app.adapters.media.base import ImageGenerationProvider, ImageSearchProvider
 from app.adapters.media.pexels import PexelsImageSearchAdapter
@@ -59,7 +59,7 @@ def get_hermes_health_adapter() -> HttpHermesAdapter:
 
 
 @lru_cache(maxsize=1)
-def get_llm_adapter() -> OpenAICompatibleAdapter | None:
+def get_llm_adapter() -> LLMAdapter | None:
     """Прямой LLM-провайдер из `.env` (fallback, ADR-006)."""
     from app.services.ai_runtime import build_env_llm_adapter
 
@@ -197,9 +197,47 @@ async def get_llm_adapter_current(
     return await resolve_llm_adapter(session, env_llm)
 
 
+async def get_embedding_adapter_current(
+    session: AsyncSession = Depends(get_session),
+    env_llm: LLMAdapter | None = Depends(get_llm_adapter),
+) -> LLMAdapter | None:
+    """Эмбеддинги — отдельный конфиг, независимо от текстового провайдера."""
+    from app.services.ai_runtime import resolve_llm_adapter
+
+    return await resolve_llm_adapter(session, env_llm, purpose="embeddings")
+
+
+async def scoped_llm_adapter(
+    llm: LLMAdapter | None = Depends(get_llm_adapter_current),
+    env_llm: LLMAdapter | None = Depends(get_llm_adapter),
+) -> AsyncIterator[LLMAdapter | None]:
+    """Закрываем DB-клиент в конце запроса; общий ENV-клиент не трогаем."""
+    from app.services.ai_runtime import close_ai_adapter
+
+    try:
+        yield llm
+    finally:
+        if llm is not env_llm:
+            await close_ai_adapter(llm)
+
+
+async def scoped_embedding_adapter(
+    llm: LLMAdapter | None = Depends(get_embedding_adapter_current),
+    env_llm: LLMAdapter | None = Depends(get_llm_adapter),
+) -> AsyncIterator[LLMAdapter | None]:
+    """Владение embedding-клиентом ограничено одним HTTP-запросом."""
+    from app.services.ai_runtime import close_ai_adapter
+
+    try:
+        yield llm
+    finally:
+        if llm is not env_llm:
+            await close_ai_adapter(llm)
+
+
 def get_orchestrator(
     hermes: HttpHermesAdapter | None = Depends(get_hermes_adapter),
-    llm: LLMAdapter | None = Depends(get_llm_adapter_current),
+    llm: LLMAdapter | None = Depends(scoped_llm_adapter),
 ) -> Orchestrator:
     """Собирает Orchestrator из текущих адаптеров и настроек."""
     from app.services.ai_runtime import make_orchestrator

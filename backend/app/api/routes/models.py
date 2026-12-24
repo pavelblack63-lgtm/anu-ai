@@ -13,7 +13,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_auth, require_owner
-from app.core.config import get_settings
 from app.db.session import get_session
 from app.domain.models import ModelConfig, User
 from app.schemas.model_configs import (
@@ -46,10 +45,8 @@ def _http_error(exc: Exception) -> HTTPException:
 
 
 def _out(config: ModelConfig) -> ModelConfigOut:
-    settings = get_settings()
-    env_key = bool(settings.anymodel_api_key or settings.llm_api_key)
     out = ModelConfigOut.model_validate(config)
-    out.has_api_key = bool(config.api_key_ciphertext) or env_key
+    out.has_api_key = ModelConfigService().has_usable_key(config)
     return out
 
 
@@ -70,8 +67,8 @@ async def list_purposes(session: AsyncSession = Depends(get_session)) -> list[Pu
             PurposesOut(
                 purpose=purpose,
                 description=description,
-                source=resolved.source,
-                model=resolved.model,
+                source=resolved.source if resolved.has_key else "none",
+                model=resolved.model if resolved.has_key else None,
                 host=_host(resolved.base_url),
                 chain=[config.model for config in resolved.chain],
             )

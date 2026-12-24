@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import html
 import logging
 import re
@@ -24,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.errors import (
@@ -33,9 +33,19 @@ from app.adapters.errors import (
     AdapterUncertain,
 )
 from app.adapters.telegram.base import TelegramBot
+from app.core.config import get_settings
 from app.domain.media_rights import can_use_in_publication
-from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
+from app.domain.models import (
+    Post,
+    PostRevision,
+    PostVersion,
+    TelegramApprovalMessage,
+    TelegramRevisionUpdate,
+    User,
+)
+from app.services.app_settings import AppSettingsError, AppSettingsService
 from app.services.auth import get_user_roles, write_audit
+from app.services.fact_checks import FactCheckBlocked
 from app.services.posts import PostError, PostNotFound, PostService, PostStateError
 
 logger = logging.getLogger("manu.approval_bot")
@@ -121,8 +131,12 @@ class ApprovalBotService:
         if expected_version_id is not None and version.id != expected_version_id:
             raise PostStateError("Версия публикации изменилась")
 
+        try:
+            telegram_target = await AppSettingsService(self.session).publishing_target()
+        except AppSettingsError:
+            telegram_target = None
         token = secrets.token_urlsafe(32)
-        text = self._notification_text(post, version, dashboard_url)
+        text = self._notification_text(post, version, dashboard_url, telegram_target)
         keyboard = self._keyboard(token, dashboard_url, allow_approve=allow_approve)
 
         message = await self._send_card(chat_id, version, text, keyboard)
@@ -132,6 +146,7 @@ class ApprovalBotService:
         row = TelegramApprovalMessage(
             post_id=post.id,
             post_version_id=version.id,
+            telegram_target=telegram_target,
             chat_id=chat_id,
             message_id=message_id,
             callback_token=token,
@@ -302,6 +317,13 @@ class ApprovalBotService:
             return {"handled": False, "reason": "no_action_role"}
 
         posts = PostService(self.session)
+        # The same parent-row lock protects every version/state mutation.
+        await posts.get_for_update(notification.post_id)
+        await self.session.refresh(notification)
+        if notification.status != "pending":
+            await self._answer(callback_id, "Уже обработано")
+            await self._edit_result(notification, "ℹ️ Уже обработано")
+            return {"handled": False, "reason": "already_processed"}
         version = await posts.current_version(notification.post_id)
         if version is None or version.id != notification.post_version_id:
             notification.status = "expired"
@@ -311,10 +333,29 @@ class ApprovalBotService:
             return {"handled": False, "reason": "stale_version"}
 
         if action == "approve":
+            if notification.telegram_target is None:
+                notification.status = "expired"
+                await self.session.flush()
+                await self._answer(callback_id, "Адресат не зафиксирован")
+                await self._edit_result(
+                    notification,
+                    "⚠️ Адресат не зафиксирован — настройте канал, создайте новую версию "
+                    "в Dashboard и отправьте на согласование заново",
+                )
+                return {"handled": False, "reason": "missing_target"}
             before_post = await posts.get(notification.post_id)
             auto_time_assigned = before_post.scheduled_at is None
             try:
-                await posts.approve(notification.post_id, user)
+                await posts.approve(
+                    notification.post_id,
+                    user,
+                    expected_version_id=notification.post_version_id,
+                    expected_telegram_target=notification.telegram_target,
+                )
+            except FactCheckBlocked as exc:
+                # A verification hold is reversible on this exact version.
+                await self._answer(callback_id, str(exc))
+                return {"handled": False, "reason": "fact_check_required"}
             except PostError as exc:
                 notification.status = "expired"
                 await self.session.flush()
@@ -328,7 +369,10 @@ class ApprovalBotService:
                 user_id=user.id,
                 entity="post",
                 entity_id=str(notification.post_id),
-                detail={"notification_id": str(notification.id)},
+                detail={
+                    "notification_id": str(notification.id),
+                    "telegram_target": notification.telegram_target,
+                },
             )
             approved_post = await posts.get(notification.post_id)
             if auto_time_assigned and approved_post.scheduled_at is not None:
@@ -356,7 +400,10 @@ class ApprovalBotService:
         elif action == "reject":
             reason = "Отклонено через Telegram"
             try:
-                await posts.reject(notification.post_id, user, reason)
+                await posts.reject(
+                    notification.post_id, user, reason,
+                    expected_version_id=notification.post_version_id,
+                )
             except PostError as exc:
                 notification.status = "expired"
                 await self.session.flush()
@@ -378,7 +425,10 @@ class ApprovalBotService:
             # затем бот просит комментарий (что исправить) следующим сообщением.
             reason = "Возвращено на доработку через Telegram"
             try:
-                await posts.request_revision(notification.post_id, user)
+                await posts.request_revision(
+                    notification.post_id, user,
+                    expected_version_id=notification.post_version_id,
+                )
             except PostError as exc:
                 notification.status = "expired"
                 await self.session.flush()
@@ -424,6 +474,7 @@ class ApprovalBotService:
         update: dict[str, Any],
         *,
         allowed_user_ids: set[int] | None = None,
+        bot_scope: str = "default",
     ) -> dict[str, Any]:
         """Текст от участника редакции → комментарий к последнему открытому
         запросу доработки, который он сам создал (кнопка «На доработку»).
@@ -447,6 +498,23 @@ class ApprovalBotService:
         if user is None or not user.is_active:
             return {"handled": False, "reason": "unknown_user"}
 
+        if not {"OWNER", "EDITOR"}.intersection(await get_user_roles(self.session, user.id)):
+            return {"handled": False, "reason": "not_editor"}
+
+        # A receipt is committed together with the comment and queue job.
+        # Redelivery cannot attach the same text to a later revision.
+        update_id = update.get("update_id")
+        if type(update_id) is not int or update_id < 0:
+            return {"handled": False, "reason": "invalid_update_id"}
+        receipt = await self.session.scalar(
+            insert(TelegramRevisionUpdate)
+            .values(bot_scope=bot_scope, update_id=update_id)
+            .on_conflict_do_nothing()
+            .returning(TelegramRevisionUpdate.update_id)
+        )
+        if receipt is None:
+            return {"handled": False, "reason": "duplicate_update"}
+
         post = await self.session.scalar(
             select(Post)
             .join(PostRevision, PostRevision.post_id == Post.id)
@@ -461,70 +529,62 @@ class ApprovalBotService:
         if post is None:
             return {"handled": False, "reason": "no_open_revision"}
 
+        from app.services.auto_rework import enqueue_rework, latest_rework_job
+
         service = PostService(self.session)
-        # «—» / «-» = доработка без замечаний (AI просто переформатирует текст)
+        post = await service.get_for_update(post.id)
+        if post.status != "REVISION":
+            return {"handled": False, "reason": "no_open_revision"}
+        revision = await service.open_revision(post.id, requested_by_id=user.id)
+        if revision is None:
+            return {"handled": False, "reason": "no_open_revision"}
+        prior_job = await latest_rework_job(self.session, post.id, revision_id=revision.id)
+        if prior_job is not None or revision.comment:
+            return {"handled": False, "reason": "comment_already_saved"}
+
+        # «—» / «-» = явный запрос на доработку без замечаний.
         skip_comment = text in {"-", "—", "–"}
-        saved_comment = False
         if not skip_comment:
             revision = await service.add_revision_comment(post.id, text, requested_by_id=user.id)
-            if revision is None:  # pragma: no cover - гонка: запрос уже закрыт
+            if revision is None:
                 return {"handled": False, "reason": "no_open_revision"}
-            saved_comment = True
-            await write_audit(
-                self.session,
-                action="revision_comment",
-                user_id=user.id,
-                entity="post",
-                entity_id=str(post.id),
-                detail={"revision_id": str(revision.id)},
-            )
-        else:
-            revision = await service.open_revision(post.id, requested_by_id=user.id)
-            if revision is None:  # pragma: no cover - гонка
-                return {"handled": False, "reason": "no_open_revision"}
-
-        chat_id = (message.get("chat") or {}).get("id")
-        if chat_id is not None and self.bot is not None:
-            intro = (
-                "✅ Комментарий к доработке сохранён:\n" + _escape(revision.comment or "")
-                if saved_comment
-                else "↩️ Доработка без комментария — AI переформатирует текст."
-            )
-            with contextlib.suppress(AdapterError):
-                await self.bot.send_message(int(chat_id), intro)
-
-        # Правило: запрос на доработку сразу переписывается AI (без кнопки в Dashboard).
-        from app.services.auto_rework import auto_rework_post
-
-        reworked, error = await auto_rework_post(self.session, post.id, user)
-        if reworked is not None:
-            if chat_id is not None and self.bot is not None:
-                with contextlib.suppress(AdapterError):
-                    await self.bot.send_message(
-                        int(chat_id),
-                        "🤖 AI-доработка готова: новая версия ушла на согласование, "
-                        "карточка придёт в этот чат.",
-                    )
-            return {
-                "handled": True,
-                "action": "revision_comment",
-                "post_id": str(post.id),
-                "auto_reworked": True,
-            }
-        if chat_id is not None and self.bot is not None:
-            with contextlib.suppress(AdapterError):
-                await self.bot.send_message(
-                    int(chat_id),
-                    f"⚠️ AI-доработка не запустилась: {_escape(error or 'причина неизвестна')}\n"
-                    "Отредактируйте пост в Dashboard и отправьте на согласование заново.",
-                )
+        await write_audit(
+            self.session,
+            action="revision_comment",
+            user_id=user.id,
+            entity="post",
+            entity_id=str(post.id),
+            detail={"revision_id": str(revision.id), "update_id": update_id},
+        )
+        job, _ = await enqueue_rework(self.session, post.id, user, automatic=True)
+        info = (
+            "Комментарий к доработке сохранён."
+            if not skip_comment else "Запрос без комментария сохранён."
+        )
+        info += (
+            "\nAI-доработка поставлена в очередь; после выполнения новая версия придёт "
+            "на согласование."
+            if job.status in {"queued", "running"}
+            else f"\n{_escape(job.error or 'AI-доработка не запущена')}. Доступно в Dashboard."
+        )
         return {
             "handled": True,
             "action": "revision_comment",
             "post_id": str(post.id),
-            "auto_reworked": False,
-            "auto_rework_error": error,
+            "rework_status": job.status,
+            "reply_text": info,
+            "reply_chat_id": (message.get("chat") or {}).get("id"),
         }
+
+    async def confirm_text_update(self, result: dict[str, Any]) -> None:
+        """Only call after a successful caller COMMIT. Best effort, never rerun AI."""
+        chat_id, text = result.get("reply_chat_id"), result.get("reply_text")
+        if self.bot is None or chat_id is None or not text:
+            return
+        try:
+            await self.bot.send_message(int(chat_id), text)
+        except Exception as exc:
+            logger.warning("revision acknowledgement failed: %s", type(exc).__name__)
 
     # --- Вспомогательное ------------------------------------------------
 
@@ -537,7 +597,7 @@ class ApprovalBotService:
                 notification.chat_id,
                 "✏️ <b>Что исправить?</b>\n"
                 "Отправьте комментарий одним сообщением в этот чат — AI-доработка "
-                "запустится сразу, новая версия вернётся на согласование. "
+                "будет поставлена в очередь, новая версия вернётся на согласование. "
                 "Если замечаний нет — отправьте «—»: AI просто переформатирует текст.",
             )
         except AdapterError:
@@ -598,7 +658,10 @@ class ApprovalBotService:
             return str(exc)
         return None
 
-    def _notification_text(self, post: Post, version: PostVersion, dashboard_url: str) -> str:
+    def _notification_text(
+        self, post: Post, version: PostVersion, dashboard_url: str,
+        telegram_target: str | None = None,
+    ) -> str:
         content = _escape((version.content or "").strip())
         if len(content) > MAX_CONTENT:
             content = content[:MAX_CONTENT] + "…"
@@ -609,8 +672,17 @@ class ApprovalBotService:
             "📝 <b>Публикация на согласование</b>",
             f"<b>{_escape(post.title or 'Без заголовка')}</b>",
             f"Версия: v{version.version_number}",
+            f"Адресат: {_escape(telegram_target or 'не настроен')}",
             f"Время: {scheduled}",
         ]
+        if version.fact_check_status == "blocked":
+            parts.append("Фактчек: заблокирован — нужна ручная сверка")
+        elif version.fact_check_status == "passed":
+            parts.append("Фактчек: ручная проверка записана")
+        elif get_settings().fact_check_required:
+            parts.append("Фактчек: требуется проверка в Dashboard")
+        else:
+            parts.append("Фактчек: обязательная проверка отключена")
         if post.revision_round:
             note = _escape((post.revision_comment or "").strip() or "без комментария")
             parts.append(f"↩️ Доработка, раунд {post.revision_round}: {note}")

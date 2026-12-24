@@ -26,6 +26,7 @@ class TelegramNotificationOut(BaseModel):
     id: uuid.UUID
     post_id: uuid.UUID
     post_version_id: uuid.UUID
+    telegram_target: str | None = None
     chat_id: int
     message_id: int | None
     status: str
@@ -46,6 +47,7 @@ class TelegramWebhookResultOut(BaseModel):
     action: str | None = None
     post_id: uuid.UUID | None = None
     edit_error: str | None = None
+    rework_status: str | None = None
 
 
 class TelegramWebhookOkOut(BaseModel):

@@ -16,6 +16,7 @@ class PublishJobOut(BaseModel):
     post_id: uuid.UUID
     approval_id: uuid.UUID | None
     channel_id: uuid.UUID
+    telegram_target: str | None = None
     content_hash: str
     status: str
     attempt: int

@@ -19,8 +19,6 @@ import asyncio
 import logging
 import sys
 
-from sqlalchemy import select
-
 from app.adapters.errors import AdapterError
 from app.adapters.telegram.http_bot import HttpTelegramBot
 from app.core.config import get_settings
@@ -29,6 +27,7 @@ from app.domain.models import User
 from app.services.app_settings import AppSettingsService
 from app.services.approval_bot import ApprovalBotService
 from app.services.auth import get_user_roles
+from sqlalchemy import select
 
 logger = logging.getLogger("manu.telegram_bot")
 
@@ -143,8 +142,6 @@ async def run() -> None:
             allowed = await _allowed_users()
             for update in updates:
                 update_id = update.get("update_id")
-                if isinstance(update_id, int):
-                    offset = update_id + 1
                 try:
                     handled_command = await _handle_message(
                         bot, update, owner_id, dashboard_url, allowed
@@ -159,15 +156,22 @@ async def run() -> None:
                         if not result.get("handled") and not handled_command:
                             # Текст после кнопки «На доработку» → комментарий ревьюера
                             text_result = await service.handle_text_update(
-                                update, allowed_user_ids=set(allowed) | {owner_id}
+                                update, allowed_user_ids=set(allowed) | {owner_id},
+                                bot_scope=str(me["id"]),
                             )
                             if text_result.get("handled"):
                                 result = text_result
                         await session.commit()
+                        await service.confirm_text_update(result)
+                    if isinstance(update_id, int):
+                        offset = update_id + 1
                     if result.get("handled"):
                         logger.info("update %s: %s", update_id, result)
                 except Exception:  # одно обновление не роняет цикл
-                    logger.exception("Ошибка обработки update %s", update_id)
+                    logger.exception("Ошибка обработки update %s; повторяем без ACK", update_id)
+                    await asyncio.sleep(BACKOFF_SECONDS)
+                    # Do not acknowledge subsequent updates over the failed one.
+                    break
     finally:
         await bot.aclose()
         await dispose_engine()

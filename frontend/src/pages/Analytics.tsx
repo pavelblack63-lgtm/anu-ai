@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
@@ -27,7 +27,8 @@ import {
 } from "@/components/ui/card";
 import { apiRequest } from "@/lib/api";
 import { formatDate, formatNumber } from "@/lib/utils";
-import type { AnalyticsOverview, HealthDetailed } from "@/types";
+import { useAuthStore } from "@/stores/auth";
+import type { AnalyticsOverview, HealthDetailed, JobBrief, PublishJob } from "@/types";
 
 const COMPONENT_LABELS: Record<string, string> = {
   database: "База данных",
@@ -55,6 +56,46 @@ function duration(seconds: number | null): string {
 
 export function AnalyticsPage() {
   const [probeHermes, setProbeHermes] = useState(false);
+  const isOwner = Boolean(useAuthStore((state) => state.user?.roles.includes("OWNER")));
+  const queryClient = useQueryClient();
+
+  const resolveJob = useMutation({
+    mutationFn: ({
+      id, outcome, messageId,
+    }: { id: string; outcome: "published" | "failed"; messageId?: number }) =>
+      apiRequest<PublishJob>(`/publishing/jobs/${id}/resolve`, {
+        method: "POST",
+        body: { outcome, telegram_message_id: messageId },
+      }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["analytics-overview"] }),
+        queryClient.invalidateQueries({ queryKey: ["health-detailed"] }),
+        queryClient.invalidateQueries({ queryKey: ["posts"] }),
+      ]),
+  });
+
+  function confirmPublished(job: JobBrief) {
+    const value = window.prompt(
+      `Проверьте адресат ${job.telegram_target ?? "(неизвестен)"} и найдите точно эту публикацию в Telegram. Только после проверки введите ID сообщения:`,
+    );
+    if (value === null) return;
+    if (!/^\d+$/.test(value.trim()) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0) {
+      window.alert("Укажите положительный числовой ID сообщения Telegram.");
+      return;
+    }
+    resolveJob.mutate({ id: job.id, outcome: "published", messageId: Number(value) });
+  }
+
+  function confirmFailed(job: JobBrief) {
+    if (
+      window.confirm(
+        `Вы проверили адресат ${job.telegram_target ?? "(неизвестен)"} и уверены, что публикация не доставлена? Сверка разрешит повторную ручную публикацию, но ничего не отправит сама.`,
+      )
+    ) {
+      resolveJob.mutate({ id: job.id, outcome: "failed" });
+    }
+  }
 
   const overview = useQuery({
     queryKey: ["analytics-overview"],
@@ -211,11 +252,44 @@ export function AnalyticsPage() {
                 <p className="font-medium text-amber-800 dark:text-amber-400">
                   Требуют ручной сверки
                 </p>
+                <p className="text-muted-foreground">
+                  Перед решением проверьте именно указанный Telegram-канал. Пока результат
+                  неизвестен, повторная отправка запрещена.
+                </p>
                 {data.publishing.needs_review_jobs.map((job) => (
-                  <p key={job.id} className="text-muted-foreground">
-                    job {job.id.slice(0, 8)} · {job.error ?? "без ошибки"}
-                  </p>
+                  <div key={job.id} className="space-y-1 border-t border-amber-500/20 pt-2">
+                    <p className="font-medium">{job.post_title || "Без заголовка"}</p>
+                    <p className="break-all text-muted-foreground">Задача: {job.id}</p>
+                    <p className="text-muted-foreground">
+                      Адресат: {job.telegram_target ?? "неизвестен (старые данные)"} ·{" "}
+                      {formatDate(job.started_at ?? job.created_at)}
+                    </p>
+                    <p className="text-muted-foreground">{job.error ?? "Результат неизвестен"}</p>
+                    {isOwner ? (
+                      <div className="flex flex-wrap gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={resolveJob.isPending}
+                          onClick={() => confirmPublished(job)}
+                        >
+                          Подтвердить доставку
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={resolveJob.isPending}
+                          onClick={() => confirmFailed(job)}
+                        >
+                          Подтвердить недоставку
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
                 ))}
+                {resolveJob.isError ? (
+                  <p className="text-destructive">{(resolveJob.error as Error).message}</p>
+                ) : null}
               </div>
             ) : null}
           </CardContent>

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.adapters.llm.recording import RecordingLLMAdapter
-from app.api.deps import get_llm_adapter_current
+from app.api.deps import get_embedding_adapter_current, get_llm_adapter_current
 from app.services.model_configs import ModelConfigService
 
 
@@ -52,6 +52,8 @@ async def test_embedding_config_used_for_embeddings(db_session):
     )
     await db_session.commit()
 
-    adapter = await get_llm_adapter_current(session=db_session, env_llm=None)
+    adapter = await get_embedding_adapter_current(session=db_session, env_llm=None)
     assert isinstance(adapter, RecordingLLMAdapter)
     assert adapter.embedding_model == "embed-model"
+    assert adapter.text_model == ""
+    assert await get_llm_adapter_current(session=db_session, env_llm=None) is None

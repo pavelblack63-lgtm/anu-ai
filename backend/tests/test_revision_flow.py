@@ -13,11 +13,9 @@ from sqlalchemy import select
 
 from app.adapters.errors import AdapterResponseError, AIUnavailable
 from app.agents.orchestrator import AIResult
-from app.api.deps import get_orchestrator
 from app.core.config import get_settings
 from app.core.security import create_access_token
-from app.domain.models import AuditLog, Channel, PostRevision, User
-from app.main import app
+from app.domain.models import AuditLog, Channel, PostRevision, RevisionReworkJob, User
 from app.services.approval_bot import ApprovalBotService
 from app.services.auth import create_owner, create_user
 from app.services.posts import ApprovalPermissionError, PostService, PostStateError
@@ -276,6 +274,78 @@ async def test_ai_rework_creates_new_version_and_resubmits(db_session) -> None:
     assert audit.entity_id == str(post.id)
 
 
+@pytest.mark.parametrize("change", ["edit", "cancel", "resubmit", "comment"])
+async def test_ai_rework_does_not_apply_stale_result(db_session, change) -> None:
+    from app.db.session import get_session_factory
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    post_id = post.id
+    service = PostService(db_session)
+    await service.request_revision(post_id, owner)
+    await db_session.commit()
+
+    class ConcurrentChangeRunner(FakeRunner):
+        async def run(self, *args, **kwargs):
+            async with get_session_factory()() as other:
+                editor = PostService(other)
+                if change == "edit":
+                    await editor.update_content(post_id, content="Ручная правка")
+                elif change == "cancel":
+                    await editor.cancel(post_id)
+                elif change == "resubmit":
+                    await editor.submit(post_id)
+                else:
+                    await editor.add_revision_comment(post_id, "Новое замечание")
+                await other.commit()
+            return await super().run(*args, **kwargs)
+
+    runner = ConcurrentChangeRunner({"content": "Устаревший AI-ответ"})
+    with pytest.raises(PostStateError, match="устаревший результат"):
+        await RevisionReworkService(db_session, runner).rework(post_id, owner)
+    await db_session.rollback()
+
+    version = await service.current_version(post_id)
+    current = await service.get(post_id)
+    assert version.content != "Устаревший AI-ответ"
+    assert version.version_number == (2 if change == "edit" else 1)
+    if change == "edit":
+        assert version.content == "Ручная правка"
+    elif change == "cancel":
+        assert current.status == "CANCELLED"
+    elif change == "resubmit":
+        assert current.status == "IN_REVIEW"
+    else:
+        assert (await service.open_revision(post_id)).comment == "Новое замечание"
+
+
+async def test_concurrent_rework_does_not_call_ai_twice(db_session) -> None:
+    from app.db.session import get_session_factory
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    post_id = post.id
+    await PostService(db_session).request_revision(post_id, owner)
+    await db_session.commit()
+    second_runner = FakeRunner({"content": "Лишний ответ"})
+
+    class ConcurrentRunner(FakeRunner):
+        async def run(self, *args, **kwargs):
+            async with get_session_factory()() as other:
+                with pytest.raises(PostStateError, match="уже выполняется"):
+                    await RevisionReworkService(other, second_runner).rework(post_id)
+            return await super().run(*args, **kwargs)
+
+    runner = ConcurrentRunner({"content": "Новая версия"})
+    _post, version, _meta = await RevisionReworkService(db_session, runner).rework(post_id, owner)
+    await db_session.commit()
+    assert version.version_number == 2
+    assert len(runner.calls) == 1
+    assert second_runner.calls == []
+
+
 async def test_ai_rework_requires_revision_status(db_session) -> None:
     channel = await _channel(db_session)
     owner = await _owner(db_session)
@@ -391,17 +461,24 @@ async def test_bot_revise_asks_for_comment_and_text_attaches_it(db_session) -> N
     revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
     assert revision.comment == "Сделай короче, убери пример"
     assert post.revision_comment == "Сделай короче, убери пример"
-    assert any("Комментарий к доработке сохранён" in m["text"] for m in bot.sent)
-    # В тестах LLM не настроен: AI-доработка честно не запустилась, пост остался REVISION
-    assert text_result["auto_reworked"] is False
-    assert bot.sent[-1]["text"].startswith("⚠️")
+    # No confirmation is sent until the caller commits.
+    assert not any("Комментарий к доработке сохранён" in m["text"] for m in bot.sent)
+    assert text_result["rework_status"] == "queued"
     assert post.status == "REVISION"
+    job = await db_session.scalar(select(RevisionReworkJob))
+    assert job.status == "queued"
+    assert job.comment == revision.comment
     audit = await db_session.scalar(select(AuditLog).where(AuditLog.action == "revision_comment"))
     assert audit is not None and audit.entity_id == str(post.id)
+    await db_session.commit()
+    await service.confirm_text_update(text_result)
+    assert "Комментарий к доработке сохранён" in bot.sent[-1]["text"]
+    assert "в очередь" in bot.sent[-1]["text"]
 
-    # Второе сообщение не перезаписывает комментарий ревьюера
+    # Redelivery does not attach the same message to another revision.
     again = await service.handle_text_update(_text_update("Привет"), allowed_user_ids={555})
     assert again["handled"] is False
+    assert again["reason"] == "duplicate_update"
     assert revision.comment == "Сделай короче, убери пример"
 
 
@@ -427,18 +504,20 @@ async def test_bot_comment_triggers_auto_rework(db_session, monkeypatch) -> None
     )
 
     result = await service.handle_text_update(_text_update("Сделай короче"), allowed_user_ids={555})
-    await db_session.flush()
     assert result["handled"] is True
-    assert result["auto_reworked"] is True
+    assert result["rework_status"] == "queued"
+    assert post.status == "REVISION"
+    assert (await PostService(db_session).current_version(post.id)).version_number == 1
+    await db_session.commit()
+    outcome = await auto_rework.process_rework_queue()
+    assert outcome["outcome"] == "succeeded"
+    await db_session.refresh(post)
     assert post.status == "IN_REVIEW"
-    service_posts = PostService(db_session)
-    version = await service_posts.current_version(post.id)
-    assert version is not None
+    version = await PostService(db_session).current_version(post.id)
     assert version.version_number == 2
     assert version.content == "Короткий текст без примера"
     revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
     assert revision.status == "addressed"
-    assert bot.sent[-1]["text"].startswith("🤖")
 
 
 async def test_bot_dash_triggers_auto_rework_without_comment(db_session, monkeypatch) -> None:
@@ -467,8 +546,12 @@ async def test_bot_dash_triggers_auto_rework_without_comment(db_session, monkeyp
     )
 
     result = await service.handle_text_update(_text_update("—"), allowed_user_ids={555})
-    await db_session.flush()
-    assert result["auto_reworked"] is True
+    assert result["rework_status"] == "queued"
+    assert post.status == "REVISION"
+    assert calls == []
+    await db_session.commit()
+    assert (await auto_rework.process_rework_queue())["outcome"] == "succeeded"
+    await db_session.refresh(post)
     assert post.status == "IN_REVIEW"
     revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
     assert revision.comment is None
@@ -477,7 +560,7 @@ async def test_bot_dash_triggers_auto_rework_without_comment(db_session, monkeyp
 
 
 async def test_api_revision_triggers_auto_rework(db_session, api_client, monkeypatch) -> None:
-    """POST /revision с комментарием сразу возвращает уже переписанную версию v2."""
+    """POST /revision commits a queue job before the worker calls AI."""
     from app.services import auto_rework
 
     async def fake_build(session):
@@ -506,8 +589,14 @@ async def test_api_revision_triggers_auto_rework(db_session, api_client, monkeyp
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
+    assert body["status"] == "REVISION"
+    assert body["rework_job"]["status"] == "queued"
+    assert body["current_version"]["version_number"] == 1
+    assert (await auto_rework.process_rework_queue())["outcome"] == "succeeded"
+    resp = await api_client.get(f"/api/v1/posts/{post_id}", headers=headers)
+    body = resp.json()
     assert body["status"] == "IN_REVIEW"
-    assert body["current_version"]["version_number"] == 2
+    assert body["rework_job"]["status"] == "succeeded"
     assert body["current_version"]["content"] == "Переписанный AI текст"
 
 
@@ -572,7 +661,7 @@ async def test_notification_shows_revision_comment(db_session) -> None:
 # =====================================================================
 
 
-async def test_revision_api_flow(db_session, api_client) -> None:
+async def test_revision_api_flow(db_session, api_client, monkeypatch) -> None:
     channel = await _channel(db_session)
     owner = await _owner(db_session)
     editor = await _user(db_session, "editor@example.com", ["EDITOR"])
@@ -613,24 +702,37 @@ async def test_revision_api_flow(db_session, api_client) -> None:
     assert body["revision_comment"] == "Сократи вдвое"
     assert body["revision_round"] == 1
 
-    # Без настроенного AI — честный 503, пост не ломается
-    resp = await api_client.post(f"/api/v1/posts/{post_id}/rework", headers=editor_headers)
-    assert resp.status_code == 503, resp.text
+    from app.services import auto_rework
 
-    # С дублёром оркестратора AI создаёт версию 2 и возвращает на согласование
-    app.dependency_overrides[get_orchestrator] = lambda: FakeRunner(
-        {"title": "Коротко", "content": "Короткий текст без примера"}
-    )
-    try:
-        resp = await api_client.post(f"/api/v1/posts/{post_id}/rework", headers=editor_headers)
-    finally:
-        app.dependency_overrides.pop(get_orchestrator, None)
+    # Manual request with an active job is idempotent.
+    resp = await api_client.post(f"/api/v1/posts/{post_id}/rework", headers=editor_headers)
+    assert resp.status_code == 200
+    assert resp.json()["rework_job"]["id"] == body["rework_job"]["id"]
+
+    async def unavailable(session):
+        return FakeRunner(error=AIUnavailable("not configured"))
+
+    monkeypatch.setattr(auto_rework, "build_orchestrator", unavailable)
+    assert (await auto_rework.process_rework_queue())["outcome"] == "failed"
+    resp = await api_client.get(f"/api/v1/posts/{post_id}", headers=owner_headers)
+    assert resp.json()["status"] == "REVISION"
+    assert resp.json()["rework_job"]["status"] == "failed"
+
+    async def ready(session):
+        return FakeRunner({"title": "Коротко", "content": "Короткий текст без примера"})
+
+    monkeypatch.setattr(auto_rework, "build_orchestrator", ready)
+    resp = await api_client.post(f"/api/v1/posts/{post_id}/rework", headers=editor_headers)
     assert resp.status_code == 200, resp.text
+    assert resp.json()["rework_job"]["status"] == "queued"
+    assert (await auto_rework.process_rework_queue())["outcome"] == "succeeded"
+    resp = await api_client.get(f"/api/v1/posts/{post_id}", headers=owner_headers)
     body = resp.json()
     assert body["status"] == "IN_REVIEW"
     assert body["current_version"]["version_number"] == 2
     assert body["current_version"]["content"] == "Короткий текст без примера"
     assert body["current_version"]["title"] == "Коротко"
+    assert body["rework_job"]["attempts"] == 2
 
     # История доработок: запрос закрыт версией 2
     resp = await api_client.get(f"/api/v1/posts/{post_id}/revisions", headers=owner_headers)
@@ -668,3 +770,129 @@ async def test_revision_api_validates_status(db_session, api_client) -> None:
         "/api/v1/posts/00000000-0000-0000-0000-000000000000/revisions", headers=headers
     )
     assert resp.status_code == 404
+
+
+async def test_rework_rollback_keeps_text_update_replayable(db_session) -> None:
+    from app.services.auto_rework import latest_rework_job
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    post_id = post.id
+    await PostService(db_session).request_revision(post_id, owner)
+    await db_session.commit()
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    result = await service.handle_text_update(
+        _text_update("Новый комментарий"), allowed_user_ids={555}
+    )
+    assert result["rework_status"] == "queued"
+    assert bot.sent == []
+    await db_session.rollback()
+    assert await latest_rework_job(db_session, post_id) is None
+    assert (await PostService(db_session).open_revision(post_id)).comment is None
+    result = await service.handle_text_update(
+        _text_update("Новый комментарий"), allowed_user_ids={555}
+    )
+    assert result["rework_status"] == "queued"
+    await db_session.commit()
+    await service.confirm_text_update(result)
+    assert len(bot.sent) == 1
+    assert (await latest_rework_job(db_session, post_id)).status == "queued"
+
+
+async def test_auto_and_explicit_rework_share_rate_limit(db_session, monkeypatch) -> None:
+    from app.api import rate_limit
+    from app.api.rate_limit import RateLimitDecision
+    from app.services.auto_rework import enqueue_rework
+
+    subjects = []
+
+    async def deny(subject):
+        subjects.append(subject)
+        return RateLimitDecision(allowed=False, retry_after=20)
+
+    monkeypatch.setattr(rate_limit, "check_ai_rate_limit", deny)
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    await PostService(db_session).request_revision(post.id, owner, "Поправь")
+    job, retry = await enqueue_rework(db_session, post.id, owner, automatic=True)
+    assert job.status == "rate_limited"
+    assert retry == 20
+    retry_job, retry = await enqueue_rework(db_session, post.id, owner, automatic=False)
+    assert retry_job.id == job.id and retry_job.status == "rate_limited"
+    assert retry == 20
+    assert subjects == [f"user:{owner.id}", f"user:{owner.id}"]
+
+
+async def test_rework_disabled_is_visible_and_manual_retry_is_available(
+    db_session, monkeypatch
+) -> None:
+    from app.services.auto_rework import enqueue_rework
+
+    monkeypatch.setattr(get_settings(), "auto_rework_enabled", False)
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    await PostService(db_session).request_revision(post.id, owner)
+    job, _ = await enqueue_rework(db_session, post.id, owner, automatic=True)
+    assert job.status == "disabled"
+    assert job.error
+    same, _ = await enqueue_rework(db_session, post.id, owner, automatic=False)
+    assert same.id == job.id
+    assert same.status == "queued" and not same.automatic
+
+
+async def test_queue_skips_stale_version_before_ai_call(db_session, monkeypatch) -> None:
+    from app.services import auto_rework
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    posts = PostService(db_session)
+    await posts.request_revision(post.id, owner)
+    queued, _ = await auto_rework.enqueue_rework(db_session, post.id, owner, automatic=True)
+    assert queued.status == "queued"
+    await posts.update_content(post.id, content="Ручная правка")
+    await db_session.commit()
+    runner = FakeRunner({"content": "НЕЛЬЗЯ применить"})
+
+    async def build(session):
+        return runner
+
+    monkeypatch.setattr(auto_rework, "build_orchestrator", build)
+    assert (await auto_rework.process_rework_queue())["outcome"] == "stale"
+    assert runner.calls == []
+    assert (await posts.current_version(post.id)).content == "Ручная правка"
+
+
+async def test_worker_claim_is_unique_and_abandoned_attempt_needs_explicit_retry(
+    db_session,
+) -> None:
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from app.services import auto_rework
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    await PostService(db_session).request_revision(post.id, owner)
+    job, _ = await auto_rework.enqueue_rework(db_session, post.id, owner, automatic=True)
+    job_id = job.id
+    await db_session.commit()
+    claimed = await asyncio.gather(auto_rework.claim_rework_job(), auto_rework.claim_rework_job())
+    assert claimed.count(job_id) == 1
+    assert claimed.count(None) == 1
+    await db_session.refresh(job)
+    assert job.status == "running"
+    job.started_at = datetime.now(UTC) - timedelta(seconds=auto_rework.ABANDONED_SECONDS + 1)
+    await db_session.commit()
+    assert await auto_rework.recover_abandoned_rework() == 1
+    assert await auto_rework.claim_rework_job() is None
+    await db_session.refresh(job)
+    assert job.status == "failed"
+    assert job.error
+    retried, _ = await auto_rework.enqueue_rework(db_session, post.id, owner, automatic=False)
+    assert retried.id == job_id and retried.status == "queued"

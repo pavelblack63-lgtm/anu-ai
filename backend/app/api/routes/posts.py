@@ -14,10 +14,14 @@ from app.agents.orchestrator import Orchestrator
 from app.api.deps import get_orchestrator, require_auth, require_editor, require_owner
 from app.api.http_errors import adapter_error_to_http
 from app.api.rate_limit import rate_limit_ai
+from app.core.config import get_settings
 from app.db.session import get_session
 from app.domain.models import Post, User
 from app.schemas.posts import (
     ApprovalOut,
+    ApprovalRequest,
+    FactCheckAdviceRequest,
+    FactCheckRequest,
     PostCreate,
     PostOut,
     PostRevisionOut,
@@ -26,9 +30,12 @@ from app.schemas.posts import (
     PublishCheckOut,
     RejectRequest,
     RevisionRequest,
+    RevisionReworkJobOut,
     ScheduleRequest,
 )
 from app.services.auth import write_audit
+from app.services.auto_rework import enqueue_rework, latest_rework_job
+from app.services.fact_checks import FactCheckService
 from app.services.posts import (
     ApprovalPermissionError,
     PostError,
@@ -38,7 +45,6 @@ from app.services.posts import (
     PublishBlocked,
     post_to_dict,
 )
-from app.services.revisions import RevisionReworkService
 
 logger = logging.getLogger(__name__)
 
@@ -48,10 +54,18 @@ router = APIRouter(prefix="/posts", tags=["posts"])
 async def _build_out(session: AsyncSession, service: PostService, post: Post) -> PostOut:
     version = await service.current_version(post.id)
     approval = await service.active_approval(post.id)
+    revision = await service.open_revision(post.id) if post.status == "REVISION" else None
+    job = (
+        await latest_rework_job(session, post.id, revision_id=revision.id)
+        if revision is not None
+        else await latest_rework_job(session, post.id) if post.status != "REVISION" else None
+    )
     return PostOut(
         **post_to_dict(post),
         current_version=(PostVersionOut.model_validate(version) if version else None),
         approval=ApprovalOut.model_validate(approval) if approval else None,
+        fact_check_required=get_settings().fact_check_required,
+        rework_job=RevisionReworkJobOut.model_validate(job) if job else None,
     )
 
 
@@ -163,6 +177,7 @@ async def submit_post(post_id: uuid.UUID, session: AsyncSession = Depends(get_se
 @router.post("/{post_id}/approve", response_model=PostOut, summary="Одобрить (OWNER)")
 async def approve_post(
     post_id: uuid.UUID,
+    payload: ApprovalRequest | None = None,
     owner: User = Depends(require_owner),
     session: AsyncSession = Depends(get_session),
 ) -> PostOut:
@@ -170,7 +185,12 @@ async def approve_post(
     try:
         before = await service.get(post_id)
         auto_time_assigned = before.scheduled_at is None
-        approval = await service.approve(post_id, owner)
+        approval = await service.approve(
+            post_id,
+            owner,
+            expected_version_id=payload.expected_version_id if payload else None,
+            expected_telegram_target=payload.expected_telegram_target if payload else None,
+        )
         # Время уже выбрано согласованием (автослот в approve) → APPROVED → SCHEDULED.
         # Сбой перехода не скрываем: попадёт в лог и в detail аудита.
         auto_schedule_error: str | None = None
@@ -192,6 +212,7 @@ async def approve_post(
         entity_id=str(post_id),
         detail={
             "approval_id": str(approval.id),
+            "telegram_target": approval.telegram_target,
             "scheduled_at": post.scheduled_at.isoformat() if post.scheduled_at else None,
             "auto_time_assigned": auto_time_assigned,
             "auto_schedule_error": auto_schedule_error,
@@ -263,19 +284,9 @@ async def request_revision(
         entity_id=str(post_id),
         detail={"comment": comment, "round": post.revision_round},
     )
+    # Revision + queue status are committed atomically. No model call in HTTP.
+    await enqueue_rework(session, post_id, actor, automatic=True)
     await session.commit()
-    await session.refresh(post, attribute_names=["status"])
-    # Правило: любой запрос на доработку сразу переписывается AI (без кнопки).
-    if post.status == "REVISION":
-        from app.services.auto_rework import auto_rework_post
-
-        reworked, error = await auto_rework_post(session, post_id, actor)
-        if reworked is not None:
-            await session.commit()
-            await session.refresh(reworked)
-            return await _build_out(session, service, reworked)
-        if error and error != "auto_rework_disabled":
-            logger.warning("авто-доработка %s не выполнена: %s", post_id, error)
     await session.refresh(post)
     return await _build_out(session, service, post)
 
@@ -283,26 +294,25 @@ async def request_revision(
 @router.post(
     "/{post_id}/rework",
     response_model=PostOut,
-    summary="Доработать с AI (OWNER/EDITOR)",
-    dependencies=[Depends(rate_limit_ai)],
+    summary="Поставить AI-доработку в очередь (OWNER/EDITOR)",
 )
 async def rework_post(
     post_id: uuid.UUID,
     actor: User = Depends(require_editor),
-    orchestrator: Orchestrator = Depends(get_orchestrator),
     session: AsyncSession = Depends(get_session),
 ) -> PostOut:
-    """AI переписывает текущую версию по комментарию ревьюера: создаётся
-    версия vN+1, публикация возвращается в IN_REVIEW и уведомляет ревьюеров."""
+    """The same durable queue is used by automatic and manual/retry requests."""
     service = PostService(session)
     try:
-        post, _, _meta = await RevisionReworkService(session, orchestrator).rework(post_id, actor)
+        job, retry_after = await enqueue_rework(session, post_id, actor, automatic=False)
     except (PostNotFound, PostStateError, ApprovalPermissionError, PublishBlocked) as exc:
         raise _http_error(exc) from exc
-    except AdapterError as exc:
-        raise adapter_error_to_http(exc) from exc
     await session.commit()
-    await session.refresh(post)
+    if retry_after:
+        raise HTTPException(
+            status_code=429, detail=job.error, headers={"Retry-After": str(retry_after)}
+        )
+    post = await service.get(post_id)
     return await _build_out(session, service, post)
 
 
@@ -395,3 +405,46 @@ async def publish_check(
         raise _http_error(exc) from exc
     allowed, reason = await service.publish_check(post_id)
     return PublishCheckOut(post_id=post_id, allowed=allowed, reason=reason)
+
+
+@router.post("/{post_id}/fact-check", response_model=PostVersionOut)
+async def record_fact_check(
+    post_id: uuid.UUID,
+    payload: FactCheckRequest,
+    actor: User = Depends(require_editor),
+    session: AsyncSession = Depends(get_session),
+) -> PostVersionOut:
+    """Ручная проверка текущей версии; AI сам не выдаёт разрешение."""
+    try:
+        version = await FactCheckService(session).record(post_id, payload, actor)
+    except (PostNotFound, PostStateError, ApprovalPermissionError) as exc:
+        raise _http_error(exc) from exc
+    await session.commit()
+    await session.refresh(version)
+    return PostVersionOut.model_validate(version)
+
+
+@router.post(
+    "/{post_id}/fact-check/advice",
+    response_model=PostVersionOut,
+    dependencies=[Depends(rate_limit_ai)],
+)
+async def suggest_fact_check(
+    post_id: uuid.UUID,
+    payload: FactCheckAdviceRequest,
+    actor: User = Depends(require_editor),
+    orchestrator: Orchestrator = Depends(get_orchestrator),
+    session: AsyncSession = Depends(get_session),
+) -> PostVersionOut:
+    """AI-подсказка, а не автоматическое подтверждение достоверности."""
+    try:
+        version = await FactCheckService(session).advise(
+            post_id, payload.expected_version_id, actor, orchestrator
+        )
+    except (PostNotFound, PostStateError, ApprovalPermissionError) as exc:
+        raise _http_error(exc) from exc
+    except AdapterError as exc:
+        raise adapter_error_to_http(exc) from exc
+    await session.commit()
+    await session.refresh(version)
+    return PostVersionOut.model_validate(version)

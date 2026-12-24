@@ -19,12 +19,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,10 +39,17 @@ from app.adapters.storage.base import StorageAdapter
 from app.adapters.telegram.publisher import TelegramPublisher
 from app.core.config import get_settings
 from app.domain.models import MediaAsset, Post, PublishJob
+from app.services.auth import write_audit
 from app.services.media_library import MediaLibraryService
 from app.services.posts import PostNotFound, PostService, PublishBlocked
 
 logger = logging.getLogger("manu.publishing")
+
+# HTTPX ограничивает отдельные фазы запроса; дополнительно ограничиваем весь
+# вызов (включая загрузку альбома). Сверка начинается не раньше дедлайна + запас.
+PUBLISH_SEND_TIMEOUT_SECONDS = 120
+PUBLISH_STALE_AFTER = timedelta(seconds=PUBLISH_SEND_TIMEOUT_SECONDS + 60)
+
 
 
 class PublishingError(Exception):
@@ -119,13 +127,17 @@ class PublishingService:
                     "ручная сверка (слепой повтор запрещён)"
                 )
 
-        approval = await posts.assert_publishable(post_id)
+        approval = await posts.assert_publishable(post_id, telegram_target=self.channel_target)
+        telegram_target = approval.telegram_target
+        assert telegram_target is not None  # Проверен; не читаем настройку повторно.
         media_paths = await self._resolve_media(version.media_ids)
 
         job = existing_job
         if job is not None:
             # failed → повтор по той же задаче (не создаём вторую)
             job.status = "sending"
+            job.approval_id = approval.id
+            job.telegram_target = telegram_target
             job.attempt += 1
             job.error = None
             job.started_at = datetime.now(UTC)
@@ -135,6 +147,7 @@ class PublishingService:
                 post_id=post.id,
                 approval_id=approval.id,
                 channel_id=post.channel_id,
+                telegram_target=telegram_target,
                 content_hash=version.content_hash,
                 idempotency_key=str(uuid.uuid4()),
                 status="sending",
@@ -154,16 +167,30 @@ class PublishingService:
                 return existing
             raise PublishBlocked("Публикация уже выполняется") from None
 
+        # Долговечный sending уже записан. Захватываем post → job повторно,
+        # до сети: sweeper/resolve не могут вмешаться в живой вызов. Старый
+        # процесс, возобновившийся после сверки, не имеет права отправлять.
+        claimed_job_id, claimed_attempt = job.id, job.attempt
+        post = await posts.get_for_update(post_id)
+        job = await self._lock_job(claimed_job_id)
+        if (
+            job.status != "sending"
+            or job.attempt != claimed_attempt
+            or post.status != "PUBLISHING"
+        ):
+            raise PublishBlocked("Попытка отправки больше не активна — требуется сверка")
+
         try:
-            result = await self.publisher.publish_post(
-                channel=self.channel_target,
-                text=version.content or "",
-                entities=version.telegram_entities,
-                media_paths=media_paths,
-            )
-        except (AdapterTimeout, AdapterUnavailable, AdapterUncertain) as exc:
+            async with asyncio.timeout(PUBLISH_SEND_TIMEOUT_SECONDS):
+                result = await self.publisher.publish_post(
+                    channel=telegram_target,
+                    text=version.content or "",
+                    entities=version.telegram_entities,
+                    media_paths=media_paths,
+                )
+        except (AdapterTimeout, AdapterUnavailable, AdapterUncertain, TimeoutError) as exc:
             job.status = "needs_review"
-            job.error = str(exc)
+            job.error = str(exc) or "Истёк общий срок отправки — результат неизвестен"
             job.finished_at = datetime.now(UTC)
             await self.session.commit()
             await self.session.refresh(job)
@@ -195,7 +222,59 @@ class PublishingService:
         await self.session.refresh(job)
         return job
 
-    # --- Ручная сверка ---------------------------------------------------
+    # --- Восстановление и ручная сверка ----------------------------------
+
+    async def recover_stale(
+        self, *, now: datetime | None = None, limit: int = 100
+    ) -> list[PublishJob]:
+        """Ничего не отправляет: только переводит потерянные sending на сверку."""
+        now = now or datetime.now(UTC)
+        cutoff = now - PUBLISH_STALE_AFTER
+        stale_time = func.coalesce(PublishJob.started_at, PublishJob.updated_at)
+        # Первой блокируем ту же строку поста, что и публикация/resolve.
+        # Живой сетевой вызов держит эту блокировку до коммита результата.
+        candidates = await self.session.execute(
+            select(PublishJob.id)
+            .join(Post, Post.id == PublishJob.post_id)
+            .where(PublishJob.status == "sending", stale_time <= cutoff)
+            .order_by(stale_time, PublishJob.id)
+            .limit(limit)
+            .with_for_update(of=Post, skip_locked=True)
+        )
+        recovered: list[PublishJob] = []
+        for job_id in candidates.scalars().all():
+            job = await self._lock_job(job_id)
+            if job.status != "sending" or (job.started_at or job.updated_at) > cutoff:
+                continue
+            job.status = "needs_review"
+            job.finished_at = now
+            job.error = "Обнаружена незавершённая отправка: результат неизвестен, нужна сверка"
+            recovered.append(job)
+            await write_audit(
+                self.session,
+                action="publish_recovered_needs_review",
+                entity="publish_job",
+                entity_id=str(job.id),
+                detail={
+                    "post_id": str(job.post_id),
+                    "telegram_target": job.telegram_target,
+                    "attempt": job.attempt,
+                },
+            )
+            logger.warning("Publish job %s: stale sending moved to needs_review", job.id)
+        await self.session.commit()
+        return recovered
+
+    async def _lock_job(self, job_id: uuid.UUID) -> PublishJob:
+        job = await self.session.scalar(
+            select(PublishJob)
+            .where(PublishJob.id == job_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if job is None:
+            raise PublishingError("Задача публикации не найдена")
+        return job
 
     async def resolve(
         self,
@@ -206,12 +285,15 @@ class PublishingService:
         note: str | None = None,
     ) -> PublishJob:
         job = await self.get_job(job_id)
+        post = await PostService(self.session).get_for_update(job.post_id)
+        job = await self._lock_job(job_id)
         if job.status != "needs_review":
             raise PublishBlocked(f"Сверка доступна только для needs_review, а не {job.status}")
-        post = await PostService(self.session).get(job.post_id)
+        if post.status != "PUBLISHING":
+            raise PublishBlocked("Состояние публикации изменилось — требуется ручная диагностика")
 
         if outcome == "published":
-            if not isinstance(telegram_message_id, int):
+            if type(telegram_message_id) is not int or telegram_message_id <= 0:
                 raise PublishingError("Для outcome=published нужен telegram_message_id")
             job.status = "published"
             job.telegram_message_id = telegram_message_id

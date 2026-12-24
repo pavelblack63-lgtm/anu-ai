@@ -7,6 +7,7 @@ Hermes по `HERMES_ENABLED`.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,8 @@ from app.adapters.llm.openai_compatible import OpenAICompatibleAdapter
 from app.adapters.llm.recording import RecordingLLMAdapter
 from app.agents.orchestrator import Orchestrator
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 def prompts_dir() -> Path:
@@ -31,19 +34,11 @@ def prompts_dir() -> Path:
 def build_env_llm_adapter() -> RecordingLLMAdapter | None:
     """Прямой LLM-провайдер из `.env` (fallback, ADR-006)."""
     settings = get_settings()
-    # Пару base_url/api_key нельзя собирать из разных провайдеров: иначе
-    # ключ одного уходит на endpoint другого (реальный 401 от чужого API).
-    if settings.anymodel_api_key:
-        base_url = settings.anymodel_base_url
-        api_key = settings.anymodel_api_key
-        text_model = settings.anymodel_text_model or settings.llm_model_text
-        embedding_model = settings.anymodel_embedding_model or settings.llm_model_embedding
-    else:
-        base_url = settings.llm_base_url
-        api_key = settings.llm_api_key
-        text_model = settings.llm_model_text
-        embedding_model = settings.llm_model_embedding
-    if not base_url or not api_key:
+    from app.services.model_configs import env_llm_configuration
+
+    base_url, api_key, text_model = env_llm_configuration("text")
+    _, _, embedding_model = env_llm_configuration("embeddings")
+    if not base_url or not api_key or not (text_model or embedding_model):
         return None
     inner = OpenAICompatibleAdapter(
         base_url,
@@ -57,49 +52,39 @@ def build_env_llm_adapter() -> RecordingLLMAdapter | None:
 
 
 async def resolve_llm_adapter(
-    session: AsyncSession, env_llm: LLMAdapter | None = None
+    session: AsyncSession, env_llm: LLMAdapter | None = None, *, purpose: str = "text"
 ) -> LLMAdapter | None:
-    """Адаптер по настройкам из БД, иначе — из окружения (§10)."""
+    """Независимый адаптер назначения; не смешиваем параметры text/embeddings."""
     from app.services.model_configs import ModelConfigError, ModelConfigService
 
     service = ModelConfigService(session)
     try:
-        text_chain = await service.resolve_chain("text")
-        embed_chain = await service.resolve_chain("embeddings")
+        resolved = await service.resolve_chain(purpose)
     except ModelConfigError:
-        return env_llm
-
-    text_config = text_chain.chain[0] if text_chain.chain else None
-    embed_config = embed_chain.chain[0] if embed_chain.chain else None
-    if text_config is None and embed_config is None:
-        return env_llm
-
-    primary = text_config or embed_config
-    assert primary is not None
+        return None
+    if not resolved.chain:
+        if env_llm is not None and not hasattr(env_llm, "text_model"):
+            # Внешний реализационный адаптер может не раскрывать имя модели.
+            return env_llm
+        return env_llm if resolved.has_key and resolved.model else None
+    if not resolved.has_key or not resolved.base_url or not resolved.model:
+        return None
+    config = resolved.chain[0]
     try:
-        api_key = (
-            service.decrypt_key(primary.api_key_ciphertext)
-            if primary.api_key_ciphertext
-            else (get_settings().llm_api_key or get_settings().anymodel_api_key)
-        )
+        api_key, _ = service._resolve_key(config)
     except ModelConfigError:
-        return env_llm
-    if not primary.base_url or not api_key:
-        return env_llm
-
+        return None
+    if not api_key:
+        return None
     inner = OpenAICompatibleAdapter(
-        primary.base_url,
+        resolved.base_url,
         api_key,
-        text_model=text_config.model if text_config else primary.model,
-        embedding_model=(
-            embed_config.model
-            if embed_config
-            else (text_config.model if text_config else primary.model)
-        ),
-        timeout=primary.timeout_seconds,
+        text_model=resolved.model if purpose == "text" else "",
+        embedding_model=resolved.model if purpose == "embeddings" else "",
+        timeout=config.timeout_seconds,
         extra_body=get_settings().llm_extra_body,
     )
-    return RecordingLLMAdapter(inner, purpose=primary.purpose)
+    return RecordingLLMAdapter(inner, purpose=purpose)
 
 
 def build_hermes_adapter() -> HttpHermesAdapter:
@@ -124,8 +109,42 @@ def make_orchestrator(*, hermes: HttpHermesAdapter | None, llm: LLMAdapter | Non
     )
 
 
+async def close_ai_adapter(adapter: LLMAdapter | HttpHermesAdapter | None) -> None:
+    """Закрыть одноразовый клиент, не маскируя результат операции ошибкой cleanup."""
+    close = getattr(adapter, "aclose", None)
+    if close is None:
+        return
+    try:
+        await close()
+    except Exception as exc:
+        logger.debug("Не удалось закрыть AI-адаптер: %s", type(exc).__name__)
+
+
+async def close_owned_orchestrator(orchestrator: Orchestrator | None) -> None:
+    """Только для одноразового оркестратора build_orchestrator, не для общего API."""
+    try:
+        await close_ai_adapter(getattr(orchestrator, "llm", None))
+    finally:
+        await close_ai_adapter(getattr(orchestrator, "hermes", None))
+
+
 async def build_orchestrator(session: AsyncSession) -> Orchestrator:
-    """Оркестратор по текущим настройкам БД/.env (для бота и сервисов)."""
-    llm = await resolve_llm_adapter(session, build_env_llm_adapter())
-    hermes = build_hermes_adapter()
-    return make_orchestrator(hermes=hermes, llm=llm)
+    """Одноразовый оркестратор; вызывающий обязан вызвать close_owned_orchestrator."""
+    env_llm = build_env_llm_adapter()
+    llm = None
+    hermes = None
+    try:
+        llm = await resolve_llm_adapter(session, env_llm)
+        if env_llm is not llm:
+            await close_ai_adapter(env_llm)
+        env_llm = None
+        if get_settings().hermes_enabled:
+            hermes = build_hermes_adapter()
+        return make_orchestrator(hermes=hermes, llm=llm)
+    except BaseException:
+        # В т.ч. отмена задачи или ошибка сборки до передачи владения вызывающему.
+        await close_ai_adapter(env_llm)
+        if llm is not env_llm:
+            await close_ai_adapter(llm)
+        await close_ai_adapter(hermes)
+        raise

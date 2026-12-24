@@ -96,6 +96,10 @@ celery_app.conf.update(
             "task": "app.workers.tasks.deliver_notification_outbox",
             "schedule": float(_settings.notification_outbox_interval),
         },
+        "process-revision-rework": {
+            "task": "app.workers.tasks.process_revision_rework",
+            "schedule": 15.0,
+        },
         # Генерация контента вынесена на Hermes (cron-джоб в профиле manu,
         # helper manu_push_post.py) — Celery-задача generate-hourly-posts отключена.
     },

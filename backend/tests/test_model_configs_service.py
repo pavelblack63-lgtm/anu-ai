@@ -54,6 +54,7 @@ async def test_key_storage_requires_secret_key(db_session, monkeypatch):
 async def test_config_without_key_uses_env(db_session, monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "llm_api_key", "env-key-9999")
+    monkeypatch.setattr(settings, "llm_base_url", "https://api.openai.com/v1/")
     service = ModelConfigService(db_session)
 
     config = await service.create_config(**_kwargs(api_key=None, name="env-model"))
