@@ -49,8 +49,7 @@ def _build_run_input(
         )
     if raw_context:
         parts.append(
-            "Контекст (JSON):\n"
-            + json.dumps(raw_context, ensure_ascii=False)[:MAX_RUN_INPUT_CHARS]
+            "Контекст (JSON):\n" + json.dumps(raw_context, ensure_ascii=False)[:MAX_RUN_INPUT_CHARS]
         )
     return "\n\n".join(parts), instructions
 

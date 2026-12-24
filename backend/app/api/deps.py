@@ -103,23 +103,18 @@ def get_prompts_dir() -> Path:
 
 
 def get_media_root() -> Path:
-    """Корень локального хранилища медиа."""
-    settings = get_settings()
-    if settings.media_root:
-        return Path(settings.media_root)
-    return Path(__file__).resolve().parents[3] / "data" / "media"
+    """Корень локального хранилища медиа (общая фабрика сервисов)."""
+    from app.services.media_storage import media_root
+
+    return media_root()
 
 
 @lru_cache(maxsize=1)
 def get_storage_adapter() -> LocalStorageAdapter:
     """Локальное хранилище медиа с проверкой размера и MIME."""
-    settings = get_settings()
-    allowed = {item.strip() for item in settings.media_allowed_mime.split(",")}
-    return LocalStorageAdapter(
-        get_media_root(),
-        max_bytes=settings.media_max_file_bytes,
-        allowed_mime=allowed,
-    )
+    from app.services.media_storage import build_media_storage
+
+    return build_media_storage()
 
 
 async def get_image_search_provider(

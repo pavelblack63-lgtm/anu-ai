@@ -168,6 +168,8 @@ async def approve_post(
 ) -> PostOut:
     service = PostService(session)
     try:
+        before = await service.get(post_id)
+        auto_time_assigned = before.scheduled_at is None
         approval = await service.approve(post_id, owner)
         # Время уже выбрано согласованием (автослот в approve) → APPROVED → SCHEDULED.
         # Сбой перехода не скрываем: попадёт в лог и в detail аудита.
@@ -191,9 +193,19 @@ async def approve_post(
         detail={
             "approval_id": str(approval.id),
             "scheduled_at": post.scheduled_at.isoformat() if post.scheduled_at else None,
+            "auto_time_assigned": auto_time_assigned,
             "auto_schedule_error": auto_schedule_error,
         },
     )
+    if auto_time_assigned and post.scheduled_at is not None:
+        await write_audit(
+            session,
+            action="post_auto_scheduled",
+            user_id=owner.id,
+            entity="post",
+            entity_id=str(post_id),
+            detail={"scheduled_at": post.scheduled_at.isoformat()},
+        )
     await session.commit()
     await session.refresh(post)
     return await _build_out(session, service, post)

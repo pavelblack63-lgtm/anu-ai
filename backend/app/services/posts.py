@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -28,6 +28,9 @@ from app.domain.models import Approval, Channel, Post, PostRevision, PostVersion
 from app.services.auth import get_user_roles
 
 logger = logging.getLogger(__name__)
+
+# Ключ advisory-lock выбора автослота (pg_advisory_xact_lock)
+SLOT_LOCK_KEY = 0x4D414E55
 
 DRAFT = "DRAFT"
 IN_REVIEW = "IN_REVIEW"
@@ -524,10 +527,18 @@ class PostService:
         return {_utc(value) for value in rows if value is not None}
 
     async def next_auto_slot(self, now: datetime | None = None) -> datetime:
-        """Ближайший свободный слот из настроек AUTO_SCHEDULE_* (UTC)."""
+        """Ближайший свободный слот из настроек AUTO_SCHEDULE_* (UTC).
+
+        Сериализует выбор слота транзакционным advisory-lock PostgreSQL:
+        два одновременных approve не могут получить одно и то же время.
+        """
         settings = get_settings()
         current = _utc(now or datetime.now(UTC))
-        assert current is not None
+        bind = self.session.get_bind()
+        if bind is not None and getattr(bind.dialect, "name", "") == "postgresql":
+            await self.session.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"), {"key": SLOT_LOCK_KEY}
+            )
         candidate = next_slot_utc(
             current,
             parse_auto_slots(settings.auto_schedule_slots),

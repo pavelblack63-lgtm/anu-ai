@@ -158,9 +158,7 @@ class ModelConfigService:
 
         resolved_base = base_url or PROVIDERS[provider]["base_url"]
         if provider in {"custom", "hermes"} and not resolved_base:
-            raise ModelConfigError(
-                f"Для провайдера {provider} обязателен base_url"
-            )
+            raise ModelConfigError(f"Для провайдера {provider} обязателен base_url")
 
         ciphertext = hint = None
         if api_key:
@@ -211,9 +209,7 @@ class ModelConfigService:
     async def get_config(self, config_id: uuid.UUID) -> ModelConfig:
         if self.session is None:  # pragma: no cover
             raise ModelConfigError("Сервис создан без сессии БД")
-        config = await self.session.scalar(
-            select(ModelConfig).where(ModelConfig.id == config_id)
-        )
+        config = await self.session.scalar(select(ModelConfig).where(ModelConfig.id == config_id))
         if config is None:
             raise ModelConfigNotFound(f"Конфиг {config_id} не найден")
         return config

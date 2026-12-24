@@ -163,9 +163,7 @@ async def test_verify_claim_requires_owner(api_client, db_session):
     )
     assert forbidden.status_code == 403
 
-    ok = await api_client.post(
-        f"/api/v1/research/claims/{claim_id}/verify", headers=_auth(owner)
-    )
+    ok = await api_client.post(f"/api/v1/research/claims/{claim_id}/verify", headers=_auth(owner))
     assert ok.status_code == 200, ok.text
     assert ok.json()["verified"] is True
     assert ok.json()["verified_by_id"] == str(owner.id)
@@ -202,8 +200,6 @@ async def test_claim_update_validation_and_delete(api_client):
 
 
 async def test_post_summary_for_missing_post_returns_404(api_client):
-    response = await api_client.get(
-        "/api/v1/research/posts/00000000-0000-0000-0000-000000000000"
-    )
+    response = await api_client.get("/api/v1/research/posts/00000000-0000-0000-0000-000000000000")
     assert response.status_code == 404
     assert "не найдена" in response.json()["detail"]

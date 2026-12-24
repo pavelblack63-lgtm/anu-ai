@@ -198,9 +198,7 @@ async def test_telegram_test_without_token(api_client, db_session, monkeypatch):
     monkeypatch.setattr(settings, "telegram_bot_token", "")
     owner = await _owner(db_session)
 
-    resp = await api_client.post(
-        "/api/v1/settings/telegram/test", headers=_auth(owner)
-    )
+    resp = await api_client.post("/api/v1/settings/telegram/test", headers=_auth(owner))
     assert resp.status_code == 200
     assert resp.json()["ok"] is False
     assert "не задан" in resp.json()["detail"]

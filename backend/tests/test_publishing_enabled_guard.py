@@ -229,9 +229,7 @@ async def test_worker_skips_due_posts_when_flag_off(db_session, monkeypatch) -> 
     forced = _forced_settings(publishing_enabled=False)
     _patch_all_settings(monkeypatch, forced)
     publisher = FakePublisher()
-    monkeypatch.setattr(
-        http_publisher_module, "HttpTelegramPublisher", lambda token: publisher
-    )
+    monkeypatch.setattr(http_publisher_module, "HttpTelegramPublisher", lambda token: publisher)
 
     channel = await _channel(db_session)
     owner = await _owner(db_session)
@@ -258,9 +256,7 @@ async def test_worker_publishes_due_post_when_flag_on(db_session, monkeypatch) -
 
     _patch_all_settings(monkeypatch, _forced_settings(publishing_enabled=True))
     publisher = FakePublisher()
-    monkeypatch.setattr(
-        http_publisher_module, "HttpTelegramPublisher", lambda token: publisher
-    )
+    monkeypatch.setattr(http_publisher_module, "HttpTelegramPublisher", lambda token: publisher)
 
     channel = await _channel(db_session)
     owner = await _owner(db_session)

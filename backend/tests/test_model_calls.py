@@ -32,8 +32,9 @@ class FakeInner:
     async def health_check(self) -> bool:
         return True
 
-    async def chat(self, messages, *, model=None, temperature=0.7, max_tokens=2000,
-                   response_format=None) -> LLMChatResult:
+    async def chat(
+        self, messages, *, model=None, temperature=0.7, max_tokens=2000, response_format=None
+    ) -> LLMChatResult:
         self.calls += 1
         if self.fail:
             raise AdapterUnavailable("провайдер недоступен")

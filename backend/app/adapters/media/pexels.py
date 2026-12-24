@@ -72,7 +72,8 @@ class PexelsImageSearchAdapter:
         if orientation:
             if orientation.lower() not in ORIENTATIONS:
                 raise AdapterResponseError(
-                    "Недопустимая ориентация: " + orientation
+                    "Недопустимая ориентация: "
+                    + orientation
                     + " (допустимо: landscape, portrait, square)"
                 )
             params["orientation"] = orientation.lower()

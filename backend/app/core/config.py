@@ -5,7 +5,9 @@
 
 from functools import lru_cache
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,6 +45,43 @@ class Settings(BaseSettings):
     auto_schedule_slots: str = "10:00,13:00,16:00,19:00"
     auto_schedule_timezone: str = "Europe/Moscow"
     auto_schedule_min_lead_minutes: int = 30
+
+    @field_validator("auto_schedule_timezone")
+    @classmethod
+    def _valid_auto_schedule_timezone(cls, value: str) -> str:
+        value = (value or "").strip()
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"AUTO_SCHEDULE_TIMEZONE: неизвестная таймзона {value!r}") from exc
+        return value
+
+    @field_validator("auto_schedule_slots")
+    @classmethod
+    def _valid_auto_schedule_slots(cls, value: str) -> str:
+        slots: list[str] = []
+        for raw in (value or "").split(","):
+            item = raw.strip()
+            if not item:
+                continue
+            try:
+                hours, minutes = item.split(":")
+                hour, minute = int(hours), int(minutes)
+            except ValueError as exc:
+                raise ValueError(f"AUTO_SCHEDULE_SLOTS: слот {item!r} не в формате HH:MM") from exc
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                raise ValueError(f"AUTO_SCHEDULE_SLOTS: слот {item!r} вне диапазона 00:00–23:59")
+            slots.append(f"{hour:02d}:{minute:02d}")
+        if not slots:
+            raise ValueError("AUTO_SCHEDULE_SLOTS: список слотов пуст")
+        return ",".join(slots)
+
+    @field_validator("auto_schedule_min_lead_minutes")
+    @classmethod
+    def _valid_auto_schedule_lead(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("AUTO_SCHEDULE_MIN_LEAD_MINUTES: не может быть отрицательным")
+        return value
 
     # --- Rate limiting (Этап 6) ---
     # Включён всегда; выключается только явно (для отладки/тестов).

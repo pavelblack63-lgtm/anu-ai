@@ -147,9 +147,7 @@ async def test_test_connection_without_key(api_client, db_session, monkeypatch):
     owner = await _owner(db_session)
     headers = _auth(owner)
     config_id = (
-        await api_client.post(
-            "/api/v1/models", json={**PAYLOAD, "api_key": None}, headers=headers
-        )
+        await api_client.post("/api/v1/models", json={**PAYLOAD, "api_key": None}, headers=headers)
     ).json()["id"]
 
     response = await api_client.post(f"/api/v1/models/{config_id}/test", headers=headers)

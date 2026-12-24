@@ -59,9 +59,7 @@ class RevisionReworkService:
     ) -> tuple[Post, PostVersion, dict[str, Any]]:
         post = await self.posts.get(post_id)
         if post.status != REVISION:
-            raise PostStateError(
-                f"Доработать с AI можно только из REVISION, а не {post.status}"
-            )
+            raise PostStateError(f"Доработать с AI можно только из REVISION, а не {post.status}")
         revision = await self.posts.open_revision(post_id)
         if revision is None:
             raise PostStateError("Нет открытого запроса на доработку")
@@ -108,7 +106,7 @@ class RevisionReworkService:
                 "Не выдумывай факты, цифры, имена и истории клиентов: если нужен пример, "
                 "опирайся на то, что уже есть в тексте, или сформулируй его обобщённо. "
                 "Подпись канала не добавляй — платформа добавит её сама. "
-                "Верни JSON: {\"title\": ..., \"content\": ...}."
+                'Верни JSON: {"title": ..., "content": ...}.'
             ),
         }
 

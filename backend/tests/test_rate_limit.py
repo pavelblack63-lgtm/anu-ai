@@ -54,9 +54,7 @@ async def test_login_returns_429_after_limit(api_client, monkeypatch, limiter) -
     assert int(resp.headers["Retry-After"]) >= 1
 
 
-async def test_login_normal_flow_not_blocked(
-    api_client, db_session, monkeypatch, limiter
-) -> None:
+async def test_login_normal_flow_not_blocked(api_client, db_session, monkeypatch, limiter) -> None:
     _enable(monkeypatch, rate_limit_login_per_minute=10)
     await create_owner(db_session, email="owner@example.com", password="secret123")
     await db_session.commit()
@@ -85,9 +83,7 @@ async def test_ai_endpoint_has_separate_limit(api_client, monkeypatch, limiter) 
     assert resp.status_code == 401
 
 
-async def test_spoofed_forwarded_header_does_not_bypass(
-    api_client, monkeypatch, limiter
-) -> None:
+async def test_spoofed_forwarded_header_does_not_bypass(api_client, monkeypatch, limiter) -> None:
     _enable(monkeypatch, rate_limit_login_per_minute=1, rate_limit_trusted_proxies="")
 
     first = await api_client.post(
@@ -102,9 +98,7 @@ async def test_spoofed_forwarded_header_does_not_bypass(
     assert second.status_code == 429
 
 
-async def test_trusted_proxy_forwarded_for_is_used(
-    api_client, monkeypatch, limiter
-) -> None:
+async def test_trusted_proxy_forwarded_for_is_used(api_client, monkeypatch, limiter) -> None:
     _enable(
         monkeypatch,
         rate_limit_login_per_minute=1,
@@ -170,9 +164,7 @@ async def test_window_resets_after_expiry(monkeypatch) -> None:
 
     lim = RateLimiter("")
     clock = {"now": 1000.0}
-    monkeypatch.setattr(
-        rate_limit_module, "time", SimpleNamespace(monotonic=lambda: clock["now"])
-    )
+    monkeypatch.setattr(rate_limit_module, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
 
     first = await lim.hit("login", "ip:198.51.100.7", limit=1)
     blocked = await lim.hit("login", "ip:198.51.100.7", limit=1)

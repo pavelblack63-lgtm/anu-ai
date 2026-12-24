@@ -39,6 +39,8 @@ MAX_TEXT = 3800
 MAX_CONTENT = 900
 # Подпись к фото в Telegram: лимит на caption (текст карточки режется под него)
 MAX_CAPTION = 1024
+# Превью в карточке согласования — как альбом публикации (Telegram: до 10)
+MAX_PREVIEW_MEDIA = 10
 
 
 class ApprovalBotError(Exception):
@@ -146,7 +148,7 @@ class ApprovalBotService:
         «👇» (Telegram не поддерживает кнопки в медиагруппе).
         Нет фото или сбой адаптера — текстовая карточка (пост не теряется).
         """
-        paths = (await self._resolve_media_paths(list(version.media_ids or [])))[:3]
+        paths = (await self._resolve_media_paths(list(version.media_ids or [])))[:MAX_PREVIEW_MEDIA]
         if paths:
             caption, parse_mode = self._caption_text(text)
             try:
@@ -186,10 +188,8 @@ class ApprovalBotService:
 
     async def _resolve_media_paths(self, media_ids: list) -> list[Path]:
         """Локальные пути медиа версии (в порядке media_ids), только существующие файлы."""
-        from app.adapters.storage.local import LocalStorageAdapter
-        from app.api.deps import get_media_root
-        from app.core.config import get_settings
         from app.domain.models import MediaAsset
+        from app.services.media_storage import build_media_storage
 
         ids: list[uuid.UUID] = []
         for raw in media_ids:
@@ -199,12 +199,7 @@ class ApprovalBotService:
                 continue
         if not ids:
             return []
-        settings = get_settings()
-        storage = LocalStorageAdapter(
-            get_media_root(),
-            max_bytes=settings.media_max_file_bytes,
-            allowed_mime={item.strip() for item in settings.media_allowed_mime.split(",")},
-        )
+        storage = build_media_storage()
         rows = (
             (await self.session.execute(select(MediaAsset).where(MediaAsset.id.in_(ids))))
             .scalars()
@@ -296,6 +291,8 @@ class ApprovalBotService:
             return {"handled": False, "reason": "stale_version"}
 
         if action == "approve":
+            before_post = await posts.get(notification.post_id)
+            auto_time_assigned = before_post.scheduled_at is None
             try:
                 await posts.approve(notification.post_id, user)
             except PostError as exc:
@@ -313,6 +310,16 @@ class ApprovalBotService:
                 entity_id=str(notification.post_id),
                 detail={"notification_id": str(notification.id)},
             )
+            approved_post = await posts.get(notification.post_id)
+            if auto_time_assigned and approved_post.scheduled_at is not None:
+                await write_audit(
+                    self.session,
+                    action="post_auto_scheduled",
+                    user_id=user.id,
+                    entity="post",
+                    entity_id=str(notification.post_id),
+                    detail={"scheduled_at": approved_post.scheduled_at.isoformat()},
+                )
             result_text = "✅ Публикация одобрена"
             # APPROVED → SCHEDULED: время уже назначено согласованием (автослот
             # выбирается в approve до создания approval) — здесь только переход.

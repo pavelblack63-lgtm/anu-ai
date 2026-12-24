@@ -28,12 +28,15 @@ async def hourly_status() -> dict[str, Any]:
     for path in templates_dir.glob("*.json"):
         try:
             import json
+
             data = json.loads(path.read_text(encoding="utf-8"))
-            templates.append({
-                "id": data.get("id"),
-                "segment": data.get("segment"),
-                "schedule_offset_minutes": data.get("schedule_offset_minutes", 30),
-            })
+            templates.append(
+                {
+                    "id": data.get("id"),
+                    "segment": data.get("segment"),
+                    "schedule_offset_minutes": data.get("schedule_offset_minutes", 30),
+                }
+            )
         except Exception:
             pass
 
@@ -56,8 +59,7 @@ async def trigger_hourly_generation(
         "task_id": result.id,
         "status": "sent",
         "message": (
-            "Задача генерации отправлена в очередь. "
-            "Проверьте статус через /status или логи worker."
+            "Задача генерации отправлена в очередь. Проверьте статус через /status или логи worker."
         ),
     }
 
@@ -65,13 +67,12 @@ async def trigger_hourly_generation(
 @router.get("/templates", summary="Список шаблонов")
 async def list_templates() -> list[dict[str, Any]]:
     """Возвращает список доступных шаблонов с их конфигурацией."""
-    templates_dir = (
-        Path(__file__).resolve().parents[3] / "templates" / "hourly_posts"
-    )
+    templates_dir = Path(__file__).resolve().parents[3] / "templates" / "hourly_posts"
     templates = []
     for path in templates_dir.glob("*.json"):
         try:
             import json
+
             data = json.loads(path.read_text(encoding="utf-8"))
             templates.append(data)
         except Exception:
@@ -85,9 +86,7 @@ async def test_template(
     _: User = Depends(require_owner),
 ) -> dict[str, Any]:
     """Тестово рендерит шаблон без сохранения в БД."""
-    templates_dir = (
-        Path(__file__).resolve().parents[3] / "templates" / "hourly_posts"
-    )
+    templates_dir = Path(__file__).resolve().parents[3] / "templates" / "hourly_posts"
     path = templates_dir / f"{template_id}.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Шаблон не найден")
@@ -106,4 +105,3 @@ async def test_template(
         "rendered_content": content,
         "scheduled_at": (now + timedelta(minutes=template.schedule_offset_minutes)).isoformat(),
     }
-

@@ -132,10 +132,19 @@ OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба 
   запрос закрывается как `addressed`. Детали — `docs/11-REVISION-WORKFLOW.md`, тесты —
   `tests/test_revision_flow.py`.
 
+## Инварианты и защита (ревью 24.12)
+
+- Время автослота выбирается в `approve()` ДО создания approval (а `next_auto_slot` берёт
+  `pg_advisory_xact_lock`), поэтому `approval.scheduled_at` после одобрения не меняется.
+- `AUTO_SCHEDULE_*` валидируются при старте `Settings` (таймзона, слоты HH:MM, lead ≥ 0).
+- Факт автоназначения времени пишется в `audit_logs` (`post_auto_scheduled`).
+- `run_async` в worker: таймаут 300 с, вызов из работающего event loop — отдельный поток.
+- Хранилище медиа строится одной фабрикой `app/services/media_storage.py` (API, worker, сервисы).
+
 ## Карточка согласования с фото (Telegram)
 
 - Одно фото — одно сообщение: `sendPhoto` с `caption` (текст карточки) и inline-кнопками
-  «Одобрить / Отклонить / На доработку / Открыть Dashboard». 2–3 фото — `sendMediaGroup`
+  «Одобрить / Отклонить / На доработку / Открыть Dashboard». до 10 фото (как альбом публикации) — `sendMediaGroup`
   с подписью + кнопки отдельным сообщением «👇». Фото нет, права не `owned/clear` или сбой
   отправки — текстовая карточка (пост не теряется).
 - Caption ограничен 1024 знаками: длинный текст снимается до простого текста (без HTML) и

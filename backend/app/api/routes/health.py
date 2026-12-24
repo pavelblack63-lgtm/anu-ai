@@ -143,9 +143,7 @@ async def detailed_health(
         if settings.telegram_bot_enabled and telegram.bot_token
         else "not_configured"
     }
-    publisher = {
-        "status": "configured" if publishing.ready else "not_configured"
-    }
+    publisher = {"status": "configured" if publishing.ready else "not_configured"}
     llm = {
         "status": "configured"
         if settings.llm_base_url and settings.llm_api_key

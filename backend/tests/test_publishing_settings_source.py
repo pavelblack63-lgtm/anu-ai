@@ -271,9 +271,7 @@ async def test_worker_publish_due_uses_database_channel(
     from app.workers import tasks as tasks_module
 
     publisher = FakePublisher()
-    monkeypatch.setattr(
-        http_publisher_module, "HttpTelegramPublisher", lambda token: publisher
-    )
+    monkeypatch.setattr(http_publisher_module, "HttpTelegramPublisher", lambda token: publisher)
 
     channel = await _channel(db_session)
     owner = await _owner(db_session)
@@ -307,9 +305,7 @@ async def test_worker_publish_due_without_token_or_channel_does_not_send(
     monkeypatch.setattr("app.core.config.get_settings", lambda: forced)
 
     publisher = FakePublisher()
-    monkeypatch.setattr(
-        http_publisher_module, "HttpTelegramPublisher", lambda token: publisher
-    )
+    monkeypatch.setattr(http_publisher_module, "HttpTelegramPublisher", lambda token: publisher)
 
     channel = await _channel(db_session)
     owner = await _owner(db_session)

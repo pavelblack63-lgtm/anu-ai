@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from app.core.config import get_settings
 from app.domain.models import Channel, User
 from app.services.auth import create_owner
@@ -145,3 +147,44 @@ async def test_auto_schedule_disabled_keeps_approved_without_time(db_session, mo
     assert post.scheduled_at is None
     await service.auto_schedule_after_approval(post.id)
     assert post.status == "APPROVED"
+
+
+def test_settings_reject_invalid_auto_schedule() -> None:
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(auto_schedule_timezone="Mars/Olympus")
+    with pytest.raises(ValidationError):
+        Settings(auto_schedule_slots="25:00,10:00")
+    with pytest.raises(ValidationError):
+        Settings(auto_schedule_slots="10:00;13:00")
+    with pytest.raises(ValidationError):
+        Settings(auto_schedule_min_lead_minutes=-5)
+
+
+def test_settings_normalizes_auto_schedule() -> None:
+    from app.core.config import Settings
+
+    settings = Settings(auto_schedule_slots=" 9:00, 13:5 ", auto_schedule_timezone="UTC")
+    assert settings.auto_schedule_slots == "09:00,13:05"
+    assert settings.auto_schedule_timezone == "UTC"
+
+
+async def test_next_auto_slot_takes_advisory_lock(db_session) -> None:
+    from sqlalchemy import event
+
+    statements: list[str] = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    bind = db_session.sync_session.get_bind()
+    event.listen(bind, "before_cursor_execute", capture)
+    try:
+        slot = await PostService(db_session).next_auto_slot()
+    finally:
+        event.remove(bind, "before_cursor_execute", capture)
+    assert slot is not None
+    assert any("pg_advisory_xact_lock" in stmt for stmt in statements)

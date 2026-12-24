@@ -92,6 +92,7 @@ class AnymodelImageAdapter:
             raise AdapterResponseError("images/generations: неожиданная структура ответа") from exc
 
         import base64
+
         image_bytes = base64.b64decode(b64)
 
         # Определяем MIME по первым байтам (PNG/JPEG)
@@ -114,9 +115,7 @@ def get_anymodel_image_adapter() -> AnymodelImageAdapter | None:
     """Фабрика для DI: создаёт адаптер, если заданы настройки."""
     settings = get_settings()
     configured = (
-        settings.anymodel_api_key
-        and settings.anymodel_base_url
-        and settings.anymodel_image_model
+        settings.anymodel_api_key and settings.anymodel_base_url and settings.anymodel_image_model
     )
     if not configured:
         return None

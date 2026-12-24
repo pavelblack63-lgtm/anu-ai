@@ -56,9 +56,7 @@ class TokenRevocationStore:
                 await self._redis().set(key, "1", ex=ttl)
                 return
             except Exception as exc:
-                logger.warning(
-                    "token_revocation: Redis недоступен (%s) — in-process denylist", exc
-                )
+                logger.warning("token_revocation: Redis недоступен (%s) — in-process denylist", exc)
         self._memory[jti] = time.monotonic() + ttl
 
     async def is_revoked(self, jti: str) -> bool:
@@ -66,9 +64,7 @@ class TokenRevocationStore:
             try:
                 return bool(await self._redis().exists(KEY_PREFIX + jti))
             except Exception as exc:
-                logger.warning(
-                    "token_revocation: Redis недоступен (%s) — in-process denylist", exc
-                )
+                logger.warning("token_revocation: Redis недоступен (%s) — in-process denylist", exc)
         expires_at = self._memory.get(jti)
         if expires_at is None:
             return False

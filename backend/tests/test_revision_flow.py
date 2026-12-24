@@ -195,9 +195,7 @@ async def test_update_from_revision_keeps_status_and_submit_closes_request(db_se
     assert submitted.status == "IN_REVIEW"
     assert await service.open_revision(post.id) is None
 
-    revision = await db_session.scalar(
-        select(PostRevision).where(PostRevision.post_id == post.id)
-    )
+    revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
     assert revision.status == "addressed"
     assert revision.addressed_version_id == version2.id
     assert revision.addressed_at is not None
@@ -215,9 +213,7 @@ async def test_cancel_closes_open_revision(db_session) -> None:
     await service.cancel(post.id)
     await db_session.flush()
 
-    revision = await db_session.scalar(
-        select(PostRevision).where(PostRevision.post_id == post.id)
-    )
+    revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
     assert revision.status == "cancelled"
     assert await service.open_revision(post.id) is None
 
@@ -253,9 +249,7 @@ async def test_ai_rework_creates_new_version_and_resubmits(db_session) -> None:
     await service.request_revision(post.id, owner, "Сделай короче")
 
     runner = FakeRunner({"title": "Новый заголовок", "content": "Коротко и по делу"})
-    new_post, version, meta = await RevisionReworkService(db_session, runner).rework(
-        post.id, owner
-    )
+    new_post, version, meta = await RevisionReworkService(db_session, runner).rework(post.id, owner)
     await db_session.flush()
 
     assert new_post.status == "IN_REVIEW"
@@ -273,15 +267,11 @@ async def test_ai_rework_creates_new_version_and_resubmits(db_session) -> None:
     assert call["payload"]["feedback"] == "Сделай короче"
     assert call["payload"]["current_content"] == "Слишком длинный текст"
 
-    revision = await db_session.scalar(
-        select(PostRevision).where(PostRevision.post_id == post.id)
-    )
+    revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
     assert revision.status == "addressed"
     assert revision.addressed_version_id == version.id
 
-    audit = await db_session.scalar(
-        select(AuditLog).where(AuditLog.action == "post_reworked_ai")
-    )
+    audit = await db_session.scalar(select(AuditLog).where(AuditLog.action == "post_reworked_ai"))
     assert audit is not None
     assert audit.entity_id == str(post.id)
 
@@ -398,9 +388,7 @@ async def test_bot_revise_asks_for_comment_and_text_attaches_it(db_session) -> N
     assert text_result["handled"] is True
     assert text_result["action"] == "revision_comment"
 
-    revision = await db_session.scalar(
-        select(PostRevision).where(PostRevision.post_id == post.id)
-    )
+    revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
     assert revision.comment == "Сделай короче, убери пример"
     assert post.revision_comment == "Сделай короче, убери пример"
     assert bot.sent[-1]["text"].startswith("✅")
@@ -437,7 +425,9 @@ async def test_bot_text_from_stranger_is_ignored(db_session) -> None:
     await service.handle_update(
         _revise_callback(
             (
-                await service.notify_post(post.id, chat_id=555, dashboard_url="http://localhost:5173")
+                await service.notify_post(
+                    post.id, chat_id=555, dashboard_url="http://localhost:5173"
+                )
             ).callback_token,
             from_id=555,
         ),

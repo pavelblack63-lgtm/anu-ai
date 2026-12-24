@@ -95,9 +95,7 @@ class ResearchService:
         if not host or "." not in host:
             raise ResearchError("Ссылка должна содержать полный домен источника")
         if host in _PLACEHOLDER_HOSTS or host.endswith(".example"):
-            raise ResearchError(
-                "Ссылки-заглушки запрещены: укажите реальный источник (§6.4)"
-            )
+            raise ResearchError("Ссылки-заглушки запрещены: укажите реальный источник (§6.4)")
         return url
 
     @staticmethod

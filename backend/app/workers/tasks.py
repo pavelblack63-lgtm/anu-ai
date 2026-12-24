@@ -18,32 +18,48 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.core.config import get_settings
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
 
-def run_async(coro):
+DEFAULT_TASK_TIMEOUT_SECONDS = 300.0
+
+
+def run_async(coro, *, timeout: float = DEFAULT_TASK_TIMEOUT_SECONDS) -> Any:
     """Выполняет корутину в собственном event loop, затем закрывает пул БД.
 
     Celery worker (prefork) переиспользует процесс для следующих задач, поэтому
     нельзя оставлять соединения asyncpg, привязанные к закрытому loop: каждая
     задача получает новый loop, а пул SQLAlchemy освобождается в этом же loop.
+    Сверху — таймаут (по умолчанию 300 с), чтобы зависшая задача не занимала
+    prefork-слот бесконечно. Вызов из уже работающего event loop (скрипт/тест)
+    выполняется в отдельном потоке со своим loop.
     """
+    from concurrent.futures import ThreadPoolExecutor
+
     from app.db.session import dispose_engine
 
-    loop = asyncio.new_event_loop()
-    try:
-        asyncio.set_event_loop(loop)
-        return loop.run_until_complete(coro)
-    finally:
+    def _runner() -> Any:
+        loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(dispose_engine())
-        except Exception:
-            logger.exception("dispose_engine в Celery-задаче не удался")
-        asyncio.set_event_loop(None)
-        loop.close()
+            asyncio.set_event_loop(loop)
+            return loop.run_until_complete(asyncio.wait_for(coro, timeout=timeout))
+        finally:
+            try:
+                loop.run_until_complete(dispose_engine())
+            except Exception:
+                logger.exception("dispose_engine в Celery-задаче не удался")
+            asyncio.set_event_loop(None)
+            loop.close()
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return _runner()
+    # Уже внутри работающего loop: новый loop в этом потоке не запустить.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(_runner).result()
 
 
 @celery_app.task(name="app.workers.tasks.ping")
@@ -81,34 +97,25 @@ async def _deliver_notification_outbox() -> dict[str, Any]:
 async def _publish_due_posts() -> dict[str, Any]:
     # Импорты внутри функции: celery импортирует модуль до инициализации
     # окружения, а сервисы тянут настройки и БД.
-    from app.adapters.storage.local import LocalStorageAdapter
     from app.adapters.telegram.http_publisher import HttpTelegramPublisher
-    from app.api.deps import get_media_root
     from app.db.session import get_session_factory
     from app.domain.models import Post
     from app.services.app_settings import AppSettingsService
+    from app.services.media_storage import build_media_storage
     from app.services.publishing import PublishingService
 
-    settings = get_settings()
     now = datetime.now(UTC)
     report: dict[str, Any] = {"due": 0, "published": [], "failed": {}, "skipped": []}
 
-    # Создаём storage вручную (вне FastAPI DI)
-    allowed = {item.strip() for item in settings.media_allowed_mime.split(",")}
-    storage = LocalStorageAdapter(
-        get_media_root(),
-        max_bytes=settings.media_max_file_bytes,
-        allowed_mime=allowed,
-    )
+    # Storage по общим правилам (вне FastAPI DI)
+    storage = build_media_storage()
 
     factory = get_session_factory()
     async with factory() as session:
         # Единый источник настроек: AppSettingsService (БД → .env), поле за полем.
         resolved = await AppSettingsService(session).publishing()
         publisher = (
-            HttpTelegramPublisher(resolved.token)
-            if resolved.ready and resolved.token
-            else None
+            HttpTelegramPublisher(resolved.token) if resolved.ready and resolved.token else None
         )
         stmt = (
             select(Post)

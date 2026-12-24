@@ -38,9 +38,7 @@ async def test_diagnostic_endpoint_anonymous_is_401(api_client, path: str) -> No
 
 
 @pytest.mark.parametrize("path", DIAGNOSTIC_PATHS)
-async def test_diagnostic_endpoint_non_owner_is_403(
-    api_client, db_session, path: str
-) -> None:
+async def test_diagnostic_endpoint_non_owner_is_403(api_client, db_session, path: str) -> None:
     editor = await create_user(
         db_session,
         email="editor@example.com",
@@ -56,9 +54,7 @@ async def test_diagnostic_endpoint_non_owner_is_403(
 
 
 @pytest.mark.parametrize("path", DIAGNOSTIC_PATHS)
-async def test_diagnostic_endpoint_owner_is_200(
-    api_client, db_session, path: str
-) -> None:
+async def test_diagnostic_endpoint_owner_is_200(api_client, db_session, path: str) -> None:
     owner = await create_owner(db_session, email="owner@example.com", password="secret123")
     await db_session.commit()
 
@@ -68,9 +64,7 @@ async def test_diagnostic_endpoint_owner_is_200(
     assert isinstance(resp.json(), dict)
 
 
-async def test_status_bodies_have_hints_only_no_full_tokens(
-    api_client, db_session
-) -> None:
+async def test_status_bodies_have_hints_only_no_full_tokens(api_client, db_session) -> None:
     owner = await create_owner(db_session, email="owner@example.com", password="secret123")
     await db_session.commit()
     headers = _auth(owner)

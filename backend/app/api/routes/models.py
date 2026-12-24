@@ -216,9 +216,7 @@ async def update_config(
 ) -> ModelConfigOut:
     service = ModelConfigService(session)
     try:
-        config = await service.update_config(
-            config_id, **payload.model_dump(exclude_unset=True)
-        )
+        config = await service.update_config(config_id, **payload.model_dump(exclude_unset=True))
     except ModelConfigError as exc:
         raise _http_error(exc) from exc
     await session.commit()
@@ -261,9 +259,7 @@ async def test_connection(
         result = await service.test_connection(config)
     except ModelConfigError as exc:
         raise _http_error(exc) from exc
-    return ModelTestResult(
-        provider=config.provider, model=config.model, **result
-    )
+    return ModelTestResult(provider=config.provider, model=config.model, **result)
 
 
 def _host(base_url: str | None) -> str | None:

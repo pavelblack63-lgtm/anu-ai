@@ -93,9 +93,7 @@ async def test_full_publish_flow(db_session, api_client, monkeypatch, tmp_path) 
     channel = Channel(telegram_id=1284099327, title="MANU", channel_type="public_channel")
     db_session.add(channel)
     await db_session.flush()
-    await AppSettingsService(db_session).save_telegram(
-        bot_token=BOT_TOKEN, owner_user_id=OWNER_TG
-    )
+    await AppSettingsService(db_session).save_telegram(bot_token=BOT_TOKEN, owner_user_id=OWNER_TG)
     await AppSettingsService(db_session).save_publishing(token=PUB_TOKEN, channel=TARGET)
     await db_session.commit()
     headers = _auth(owner)
@@ -159,9 +157,7 @@ async def test_full_publish_flow(db_session, api_client, monkeypatch, tmp_path) 
     job = published.json()
     assert job["status"] == "published"
     assert job["telegram_message_id"] == 4321
-    assert FakePublisher.calls == [
-        {"channel": TARGET, "text": "Текст сквозного сценария"}
-    ]
+    assert FakePublisher.calls == [{"channel": TARGET, "text": "Текст сквозного сценария"}]
 
     # 6. Конечные состояния в БД
     post = await db_session.scalar(
@@ -174,9 +170,7 @@ async def test_full_publish_flow(db_session, api_client, monkeypatch, tmp_path) 
         .execution_options(populate_existing=True)
     )
     assert stored_job is not None and stored_job.status == "published"
-    audit = await db_session.scalar(
-        select(AuditLog).where(AuditLog.action == "publish_published")
-    )
+    audit = await db_session.scalar(select(AuditLog).where(AuditLog.action == "publish_published"))
     assert audit is not None and audit.entity_id == post_id
     row = await db_session.scalar(
         select(NotificationOutbox)

@@ -34,3 +34,19 @@ def test_run_async_propagates_task_error() -> None:
 
     with pytest.raises(ValueError, match="boom"):
         run_async(boom())
+
+
+def test_run_async_timeout_raises() -> None:
+    async def slow() -> None:
+        await asyncio.sleep(5)
+
+    with pytest.raises(TimeoutError):
+        run_async(slow(), timeout=0.05)
+
+
+async def test_run_async_from_running_event_loop() -> None:
+    async def coro() -> int:
+        await asyncio.sleep(0)
+        return 7
+
+    assert run_async(coro()) == 7

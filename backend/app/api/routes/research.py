@@ -131,9 +131,7 @@ async def update_source(
 ) -> ResearchSourceOut:
     service = ResearchService(session)
     try:
-        source = await service.update_source(
-            source_id, **payload.model_dump(exclude_unset=True)
-        )
+        source = await service.update_source(source_id, **payload.model_dump(exclude_unset=True))
     except ResearchError as exc:
         raise _http_error(exc) from exc
     await session.commit()

@@ -918,6 +918,7 @@ class PublishJob(Base, TimestampMixin):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+
 # =====================================================================
 # Research Engine (Этап 5, §6.4)
 # =====================================================================
@@ -1000,6 +1001,7 @@ class ResearchClaim(Base, TimestampMixin):
 
     source: Mapped[ResearchSource] = relationship(back_populates="claims")
 
+
 # =====================================================================
 # Управление моделями (Этап 5, §10)
 # =====================================================================
@@ -1044,6 +1046,7 @@ class ModelConfig(Base, TimestampMixin):
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+
 
 class ModelCall(Base):
     """Журнал вызовов моделей (§10): токены, задержка, стоимость, ошибки.

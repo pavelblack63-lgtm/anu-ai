@@ -140,4 +140,3 @@ class HourlyPostGenerator:
         )
         row = result.first()
         return str(row[0]) if row else None
-

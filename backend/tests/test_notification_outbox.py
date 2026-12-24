@@ -34,15 +34,17 @@ class FakeBot:
     def __init__(self, token: str, **kwargs) -> None:
         self.token = token
 
-    async def send_message(
-        self, chat_id: int, text: str, reply_markup: dict | None = None
-    ) -> dict:
+    async def send_message(self, chat_id: int, text: str, reply_markup: dict | None = None) -> dict:
         if FakeBot.error is not None:
             raise FakeBot.error
         FakeBot.next_message_id += 1
         FakeBot.sent.append(
-            {"chat_id": chat_id, "text": text, "reply_markup": reply_markup,
-             "message_id": FakeBot.next_message_id}
+            {
+                "chat_id": chat_id,
+                "text": text,
+                "reply_markup": reply_markup,
+                "message_id": FakeBot.next_message_id,
+            }
         )
         return {"message_id": FakeBot.next_message_id}
 

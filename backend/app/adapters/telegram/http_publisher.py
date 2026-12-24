@@ -198,9 +198,7 @@ class HttpTelegramPublisher:
             except ValueError:
                 detail = ""
             suffix = f": {detail}" if detail else ""
-            raise AdapterResponseError(
-                f"Telegram {method}: HTTP {response.status_code}{suffix}"
-            )
+            raise AdapterResponseError(f"Telegram {method}: HTTP {response.status_code}{suffix}")
 
         try:
             payload = response.json()

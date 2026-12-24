@@ -466,6 +466,11 @@ async def test_callback_approve_by_owner(db_session) -> None:
 
     audit = await db_session.scalar(select(AuditLog).where(AuditLog.action == "telegram_approve"))
     assert audit is not None
+    auto_audit = await db_session.scalar(
+        select(AuditLog).where(AuditLog.action == "post_auto_scheduled")
+    )
+    assert auto_audit is not None
+    assert auto_audit.detail["scheduled_at"] == post.scheduled_at.isoformat()
     assert audit.entity_id == str(post.id)
 
 

@@ -264,8 +264,7 @@ class AppSettingsService:
         provider = (provider or "").strip().lower()
         if provider not in IMAGE_SEARCH_PROVIDERS:
             raise AppSettingsError(
-                "Поддержанные провайдеры поиска: "
-                + ", ".join(sorted(IMAGE_SEARCH_PROVIDERS))
+                "Поддержанные провайдеры поиска: " + ", ".join(sorted(IMAGE_SEARCH_PROVIDERS))
             )
         await self.set_value(KEY_SEARCH_PROVIDER, provider)
         if api_key is not None:
@@ -357,9 +356,7 @@ class AppSettingsService:
             value = bot_token.strip()
             await self.set_value(KEY_TG_BOT_TOKEN, _validate_bot_token(value) if value else None)
         if owner_user_id is not None:
-            await self.set_value(
-                KEY_TG_OWNER_ID, str(owner_user_id) if owner_user_id > 0 else None
-            )
+            await self.set_value(KEY_TG_OWNER_ID, str(owner_user_id) if owner_user_id > 0 else None)
         if dashboard_url is not None:
             value = dashboard_url.strip()
             if value and not value.startswith(("http://", "https://")):
@@ -378,9 +375,7 @@ class AppSettingsService:
             await self.set_value(KEY_PUB_TOKEN, _validate_bot_token(value) if value else None)
         if channel is not None:
             value = channel.strip()
-            await self.set_value(
-                KEY_PUB_CHANNEL, _normalize_channel(value) if value else None
-            )
+            await self.set_value(KEY_PUB_CHANNEL, _normalize_channel(value) if value else None)
 
     async def clear(self, keys: list[str]) -> None:
         for key in keys:

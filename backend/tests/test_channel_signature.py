@@ -55,4 +55,6 @@ async def test_update_content_does_not_duplicate_signature(db_session) -> None:
 
     _, updated = await service.update_content(post.id, content=version.content)
     assert updated.content == version.content
+
+
 edit_marker = None
