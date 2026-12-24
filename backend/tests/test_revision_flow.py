@@ -276,6 +276,78 @@ async def test_ai_rework_creates_new_version_and_resubmits(db_session) -> None:
     assert audit.entity_id == str(post.id)
 
 
+@pytest.mark.parametrize("change", ["edit", "cancel", "resubmit", "comment"])
+async def test_ai_rework_does_not_apply_stale_result(db_session, change) -> None:
+    from app.db.session import get_session_factory
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    post_id = post.id
+    service = PostService(db_session)
+    await service.request_revision(post_id, owner)
+    await db_session.commit()
+
+    class ConcurrentChangeRunner(FakeRunner):
+        async def run(self, *args, **kwargs):
+            async with get_session_factory()() as other:
+                editor = PostService(other)
+                if change == "edit":
+                    await editor.update_content(post_id, content="Ручная правка")
+                elif change == "cancel":
+                    await editor.cancel(post_id)
+                elif change == "resubmit":
+                    await editor.submit(post_id)
+                else:
+                    await editor.add_revision_comment(post_id, "Новое замечание")
+                await other.commit()
+            return await super().run(*args, **kwargs)
+
+    runner = ConcurrentChangeRunner({"content": "Устаревший AI-ответ"})
+    with pytest.raises(PostStateError, match="устаревший результат"):
+        await RevisionReworkService(db_session, runner).rework(post_id, owner)
+    await db_session.rollback()
+
+    version = await service.current_version(post_id)
+    current = await service.get(post_id)
+    assert version.content != "Устаревший AI-ответ"
+    assert version.version_number == (2 if change == "edit" else 1)
+    if change == "edit":
+        assert version.content == "Ручная правка"
+    elif change == "cancel":
+        assert current.status == "CANCELLED"
+    elif change == "resubmit":
+        assert current.status == "IN_REVIEW"
+    else:
+        assert (await service.open_revision(post_id)).comment == "Новое замечание"
+
+
+async def test_concurrent_rework_does_not_call_ai_twice(db_session) -> None:
+    from app.db.session import get_session_factory
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    post_id = post.id
+    await PostService(db_session).request_revision(post_id, owner)
+    await db_session.commit()
+    second_runner = FakeRunner({"content": "Лишний ответ"})
+
+    class ConcurrentRunner(FakeRunner):
+        async def run(self, *args, **kwargs):
+            async with get_session_factory()() as other:
+                with pytest.raises(PostStateError, match="уже выполняется"):
+                    await RevisionReworkService(other, second_runner).rework(post_id)
+            return await super().run(*args, **kwargs)
+
+    runner = ConcurrentRunner({"content": "Новая версия"})
+    _post, version, _meta = await RevisionReworkService(db_session, runner).rework(post_id, owner)
+    await db_session.commit()
+    assert version.version_number == 2
+    assert len(runner.calls) == 1
+    assert second_runner.calls == []
+
+
 async def test_ai_rework_requires_revision_status(db_session) -> None:
     channel = await _channel(db_session)
     owner = await _owner(db_session)

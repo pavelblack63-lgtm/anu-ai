@@ -11,11 +11,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.errors import AdapterResponseError, AIUnavailable
@@ -57,6 +58,20 @@ class RevisionReworkService:
     async def rework(
         self, post_id: uuid.UUID, actor: User | None = None
     ) -> tuple[Post, PostVersion, dict[str, Any]]:
+        # Do not hold the post row lock during a model call. An advisory claim
+        # prevents two workers from generating for the same post simultaneously.
+        bind = self.session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            key = int.from_bytes(
+                hashlib.blake2b(post_id.bytes, digest_size=8, person=b"manu-rework").digest(),
+                signed=True,
+            )
+            claimed = await self.session.scalar(
+                text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": key}
+            )
+            if not claimed:
+                raise PostStateError("AI-доработка этой публикации уже выполняется")
+
         post = await self.posts.get(post_id)
         if post.status != REVISION:
             raise PostStateError(f"Доработать с AI можно только из REVISION, а не {post.status}")
@@ -71,6 +86,11 @@ class RevisionReworkService:
                 "AI-провайдер не настроен: добавьте провайдера в Настройках → Провайдеры"
             )
 
+        # Store values, not mutable ORM objects, before awaiting the model.
+        original_version_id = version.id
+        original_revision_id = revision.id
+        original_comment = revision.comment
+        original_round = post.revision_round
         channel = await self.session.scalar(select(Channel).where(Channel.id == post.channel_id))
         signature = (channel.signature or "").strip() if channel else ""
         current_content = (version.content or "").strip()
@@ -121,6 +141,22 @@ class RevisionReworkService:
         content = str(data.get("content") or "").strip()
         if not content:
             raise AdapterResponseError("Модель не вернула content для доработки")
+
+        # A human may have edited, cancelled or re-submitted while the model
+        # was running. Verify the exact snapshot under the common state lock.
+        fresh_post = await self.posts.get_for_update(post_id)
+        fresh_version = await self.posts.current_version(post_id)
+        fresh_revision = await self.posts.open_revision(post_id)
+        if (
+            fresh_post.status != REVISION
+            or fresh_post.revision_round != original_round
+            or fresh_version is None
+            or fresh_version.id != original_version_id
+            or fresh_revision is None
+            or fresh_revision.id != original_revision_id
+            or fresh_revision.comment != original_comment
+        ):
+            raise PostStateError("Пост или запрос изменились — устаревший результат AI не применён")
 
         new_post, new_version = await self.posts.update_content(
             post_id,

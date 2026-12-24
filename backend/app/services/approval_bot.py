@@ -302,6 +302,13 @@ class ApprovalBotService:
             return {"handled": False, "reason": "no_action_role"}
 
         posts = PostService(self.session)
+        # The same parent-row lock protects every version/state mutation.
+        await posts.get_for_update(notification.post_id)
+        await self.session.refresh(notification)
+        if notification.status != "pending":
+            await self._answer(callback_id, "Уже обработано")
+            await self._edit_result(notification, "ℹ️ Уже обработано")
+            return {"handled": False, "reason": "already_processed"}
         version = await posts.current_version(notification.post_id)
         if version is None or version.id != notification.post_version_id:
             notification.status = "expired"
@@ -314,7 +321,9 @@ class ApprovalBotService:
             before_post = await posts.get(notification.post_id)
             auto_time_assigned = before_post.scheduled_at is None
             try:
-                await posts.approve(notification.post_id, user)
+                await posts.approve(
+                    notification.post_id, user, expected_version_id=notification.post_version_id
+                )
             except PostError as exc:
                 notification.status = "expired"
                 await self.session.flush()
@@ -356,7 +365,10 @@ class ApprovalBotService:
         elif action == "reject":
             reason = "Отклонено через Telegram"
             try:
-                await posts.reject(notification.post_id, user, reason)
+                await posts.reject(
+                    notification.post_id, user, reason,
+                    expected_version_id=notification.post_version_id,
+                )
             except PostError as exc:
                 notification.status = "expired"
                 await self.session.flush()
@@ -378,7 +390,10 @@ class ApprovalBotService:
             # затем бот просит комментарий (что исправить) следующим сообщением.
             reason = "Возвращено на доработку через Telegram"
             try:
-                await posts.request_revision(notification.post_id, user)
+                await posts.request_revision(
+                    notification.post_id, user,
+                    expected_version_id=notification.post_version_id,
+                )
             except PostError as exc:
                 notification.status = "expired"
                 await self.session.flush()

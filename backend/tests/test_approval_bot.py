@@ -624,6 +624,75 @@ async def test_callback_stale_version_not_approved(db_session) -> None:
     assert post.status == "DRAFT"
 
 
+async def test_callback_sees_new_version_after_waiting_for_post_lock(
+    db_session, monkeypatch
+) -> None:
+    import asyncio
+
+    from app.db.session import get_session_factory
+
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    notification = await ApprovalBotService(db_session, bot).notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    post_id, callback_token = post.id, notification.callback_token
+    await db_session.commit()
+
+    entered = asyncio.Event()
+    real_lock = PostService.get_for_update
+    async with get_session_factory()() as editor, get_session_factory()() as reviewer:
+        # Keep v2 uncommitted until the callback has reached the state lock.
+        posts = PostService(editor)
+        await posts.update_content(post_id, content="Текст V2")
+        await posts.submit(post_id)
+
+        async def signal_lock(self, locked_post_id):
+            if self.session is reviewer:
+                entered.set()
+            return await real_lock(self, locked_post_id)
+
+        monkeypatch.setattr(PostService, "get_for_update", signal_lock)
+        task = asyncio.create_task(ApprovalBotService(reviewer, bot).handle_update(
+            _callback(callback_token, from_id=555), owner_telegram_id=555
+        ))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            await editor.commit()
+            result = await asyncio.wait_for(task, 5)
+            await reviewer.commit()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    assert result["handled"] is False
+    assert result["reason"] == "stale_version"
+    await db_session.refresh(post)
+    assert post.status == "IN_REVIEW"
+    assert await PostService(db_session).active_approval(post_id) is None
+
+
+async def test_review_transitions_reject_expected_old_version(db_session) -> None:
+    from app.services.posts import PostStateError
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    posts = PostService(db_session)
+    old = await posts.current_version(post.id)
+    await posts.update_content(post.id, content="Текст V2")
+    await posts.submit(post.id)
+
+    for action in (posts.approve, posts.reject, posts.request_revision):
+        with pytest.raises(PostStateError, match="Версия изменилась"):
+            await action(post.id, owner, expected_version_id=old.id)
+    assert post.status == "IN_REVIEW"
+    assert await posts.active_approval(post.id) is None
+
+
 async def test_callback_already_processed(db_session) -> None:
     channel = await _channel(db_session)
     await _owner(db_session)
