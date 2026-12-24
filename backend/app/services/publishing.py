@@ -37,9 +37,9 @@ from app.adapters.errors import (
 from app.adapters.storage.base import StorageAdapter
 from app.adapters.telegram.publisher import TelegramPublisher
 from app.core.config import get_settings
-from app.domain.models import MediaAsset, PublishJob
+from app.domain.models import MediaAsset, Post, PublishJob
 from app.services.media_library import MediaLibraryService
-from app.services.posts import PostService, PublishBlocked
+from app.services.posts import PostNotFound, PostService, PublishBlocked
 
 logger = logging.getLogger("manu.publishing")
 
@@ -94,7 +94,14 @@ class PublishingService:
             raise PublisherNotConfigured("Публикация не настроена (токен/канал)")
 
         posts = PostService(self.session)
-        post = await posts.get(post_id)
+        # Сериализуем попытки одной публикации, включая повтор failed-job,
+        # где уникальный индекс сам по себе не защищает от двойной отправки.
+        post = await self.session.scalar(
+            select(Post).where(Post.id == post_id).with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if post is None:
+            raise PostNotFound("Публикация не найдена")
         version = await posts.current_version(post_id)
         if version is None:
             raise PublishBlocked("У публикации нет версии")
