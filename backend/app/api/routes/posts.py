@@ -264,6 +264,18 @@ async def request_revision(
         detail={"comment": comment, "round": post.revision_round},
     )
     await session.commit()
+    await session.refresh(post, attribute_names=["status"])
+    # Правило: любой запрос на доработку сразу переписывается AI (без кнопки).
+    if post.status == "REVISION":
+        from app.services.auto_rework import auto_rework_post
+
+        reworked, error = await auto_rework_post(session, post_id, actor)
+        if reworked is not None:
+            await session.commit()
+            await session.refresh(reworked)
+            return await _build_out(session, service, reworked)
+        if error and error != "auto_rework_disabled":
+            logger.warning("авто-доработка %s не выполнена: %s", post_id, error)
     await session.refresh(post)
     return await _build_out(session, service, post)
 

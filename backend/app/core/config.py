@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     auto_schedule_slots: str = "10:00,13:00,16:00,19:00"
     auto_schedule_timezone: str = "Europe/Moscow"
     auto_schedule_min_lead_minutes: int = 30
+    # Любой запрос на доработку сразу запускает AI-переписывание (без кнопки)
+    auto_rework_enabled: bool = True
 
     @field_validator("auto_schedule_timezone")
     @classmethod

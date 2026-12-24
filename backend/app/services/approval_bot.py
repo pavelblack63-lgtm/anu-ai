@@ -461,30 +461,70 @@ class ApprovalBotService:
         if post is None:
             return {"handled": False, "reason": "no_open_revision"}
 
-        revision = await PostService(self.session).add_revision_comment(
-            post.id, text, requested_by_id=user.id
-        )
-        if revision is None:  # pragma: no cover - гонка: запрос уже закрыт
-            return {"handled": False, "reason": "no_open_revision"}
+        service = PostService(self.session)
+        # «—» / «-» = доработка без замечаний (AI просто переформатирует текст)
+        skip_comment = text in {"-", "—", "–"}
+        saved_comment = False
+        if not skip_comment:
+            revision = await service.add_revision_comment(post.id, text, requested_by_id=user.id)
+            if revision is None:  # pragma: no cover - гонка: запрос уже закрыт
+                return {"handled": False, "reason": "no_open_revision"}
+            saved_comment = True
+            await write_audit(
+                self.session,
+                action="revision_comment",
+                user_id=user.id,
+                entity="post",
+                entity_id=str(post.id),
+                detail={"revision_id": str(revision.id)},
+            )
+        else:
+            revision = await service.open_revision(post.id, requested_by_id=user.id)
+            if revision is None:  # pragma: no cover - гонка
+                return {"handled": False, "reason": "no_open_revision"}
 
-        await write_audit(
-            self.session,
-            action="revision_comment",
-            user_id=user.id,
-            entity="post",
-            entity_id=str(post.id),
-            detail={"revision_id": str(revision.id)},
-        )
         chat_id = (message.get("chat") or {}).get("id")
+        if chat_id is not None and self.bot is not None:
+            intro = (
+                "✅ Комментарий к доработке сохранён:\n" + _escape(revision.comment or "")
+                if saved_comment
+                else "↩️ Доработка без комментария — AI переформатирует текст."
+            )
+            with contextlib.suppress(AdapterError):
+                await self.bot.send_message(int(chat_id), intro)
+
+        # Правило: запрос на доработку сразу переписывается AI (без кнопки в Dashboard).
+        from app.services.auto_rework import auto_rework_post
+
+        reworked, error = await auto_rework_post(self.session, post.id, user)
+        if reworked is not None:
+            if chat_id is not None and self.bot is not None:
+                with contextlib.suppress(AdapterError):
+                    await self.bot.send_message(
+                        int(chat_id),
+                        "🤖 AI-доработка готова: новая версия ушла на согласование, "
+                        "карточка придёт в этот чат.",
+                    )
+            return {
+                "handled": True,
+                "action": "revision_comment",
+                "post_id": str(post.id),
+                "auto_reworked": True,
+            }
         if chat_id is not None and self.bot is not None:
             with contextlib.suppress(AdapterError):
                 await self.bot.send_message(
                     int(chat_id),
-                    "✅ Комментарий к доработке сохранён:\n"
-                    f"{_escape(revision.comment or '')}\n\n"
+                    f"⚠️ AI-доработка не запустилась: {_escape(error or 'причина неизвестна')}\n"
                     "Отредактируйте пост в Dashboard и отправьте на согласование заново.",
                 )
-        return {"handled": True, "action": "revision_comment", "post_id": str(post.id)}
+        return {
+            "handled": True,
+            "action": "revision_comment",
+            "post_id": str(post.id),
+            "auto_reworked": False,
+            "auto_rework_error": error,
+        }
 
     # --- Вспомогательное ------------------------------------------------
 
@@ -496,10 +536,9 @@ class ApprovalBotService:
             await self.bot.send_message(
                 notification.chat_id,
                 "✏️ <b>Что исправить?</b>\n"
-                "Отправьте комментарий одним сообщением в этот чат — он прикрепится "
-                "к запросу на доработку. Пост уже в статусе «На доработке»: "
-                "переформатируйте текст в более читабельный вид (короткие абзацы, "
-                "структура, списки) и отправьте на согласование заново из Dashboard.",
+                "Отправьте комментарий одним сообщением в этот чат — AI-доработка "
+                "запустится сразу, новая версия вернётся на согласование. "
+                "Если замечаний нет — отправьте «—»: AI просто переформатирует текст.",
             )
         except AdapterError:
             # Подсказка не критична: запрос на доработку уже создан

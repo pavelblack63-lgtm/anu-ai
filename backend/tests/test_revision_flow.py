@@ -391,7 +391,11 @@ async def test_bot_revise_asks_for_comment_and_text_attaches_it(db_session) -> N
     revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
     assert revision.comment == "Сделай короче, убери пример"
     assert post.revision_comment == "Сделай короче, убери пример"
-    assert bot.sent[-1]["text"].startswith("✅")
+    assert any("Комментарий к доработке сохранён" in m["text"] for m in bot.sent)
+    # В тестах LLM не настроен: AI-доработка честно не запустилась, пост остался REVISION
+    assert text_result["auto_reworked"] is False
+    assert bot.sent[-1]["text"].startswith("⚠️")
+    assert post.status == "REVISION"
     audit = await db_session.scalar(select(AuditLog).where(AuditLog.action == "revision_comment"))
     assert audit is not None and audit.entity_id == str(post.id)
 
@@ -399,6 +403,112 @@ async def test_bot_revise_asks_for_comment_and_text_attaches_it(db_session) -> N
     again = await service.handle_text_update(_text_update("Привет"), allowed_user_ids={555})
     assert again["handled"] is False
     assert revision.comment == "Сделай короче, убери пример"
+
+
+async def test_bot_comment_triggers_auto_rework(db_session, monkeypatch) -> None:
+    """Комментарий к доработке из Telegram сразу запускает AI-доработку."""
+    from app.services import auto_rework
+
+    async def fake_build(session):
+        return FakeRunner({"title": "Короче", "content": "Короткий текст без примера"})
+
+    monkeypatch.setattr(auto_rework, "build_orchestrator", fake_build)
+
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    await service.handle_update(
+        _revise_callback(notification.callback_token, from_id=555), owner_telegram_id=555
+    )
+
+    result = await service.handle_text_update(_text_update("Сделай короче"), allowed_user_ids={555})
+    await db_session.flush()
+    assert result["handled"] is True
+    assert result["auto_reworked"] is True
+    assert post.status == "IN_REVIEW"
+    service_posts = PostService(db_session)
+    version = await service_posts.current_version(post.id)
+    assert version is not None
+    assert version.version_number == 2
+    assert version.content == "Короткий текст без примера"
+    revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
+    assert revision.status == "addressed"
+    assert bot.sent[-1]["text"].startswith("🤖")
+
+
+async def test_bot_dash_triggers_auto_rework_without_comment(db_session, monkeypatch) -> None:
+    """«—» в ответ на вопрос бота — доработка без замечаний (AI переформатирует)."""
+    from app.services import auto_rework
+
+    calls: list[dict] = []
+
+    async def fake_build(session):
+        runner = FakeRunner({"title": "Т", "content": "Переформатированный текст"})
+        calls.append({"runner": runner})
+        return runner
+
+    monkeypatch.setattr(auto_rework, "build_orchestrator", fake_build)
+
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    await service.handle_update(
+        _revise_callback(notification.callback_token, from_id=555), owner_telegram_id=555
+    )
+
+    result = await service.handle_text_update(_text_update("—"), allowed_user_ids={555})
+    await db_session.flush()
+    assert result["auto_reworked"] is True
+    assert post.status == "IN_REVIEW"
+    revision = await db_session.scalar(select(PostRevision).where(PostRevision.post_id == post.id))
+    assert revision.comment is None
+    assert revision.status == "addressed"
+    assert calls[0]["runner"].calls[0]["payload"]["feedback"] == ""
+
+
+async def test_api_revision_triggers_auto_rework(db_session, api_client, monkeypatch) -> None:
+    """POST /revision с комментарием сразу возвращает уже переписанную версию v2."""
+    from app.services import auto_rework
+
+    async def fake_build(session):
+        return FakeRunner({"title": "Коротко", "content": "Переписанный AI текст"})
+
+    monkeypatch.setattr(auto_rework, "build_orchestrator", fake_build)
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    await db_session.commit()
+    headers = _auth(_token(owner))
+    resp = await api_client.post(
+        "/api/v1/posts",
+        json={"channel_id": str(channel.id), "title": "Тема", "content": "Исходный текст"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    post_id = resp.json()["id"]
+    resp = await api_client.post(f"/api/v1/posts/{post_id}/submit", headers=headers)
+    assert resp.status_code == 200, resp.text
+
+    resp = await api_client.post(
+        f"/api/v1/posts/{post_id}/revision",
+        json={"comment": "Сократи вдвое"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "IN_REVIEW"
+    assert body["current_version"]["version_number"] == 2
+    assert body["current_version"]["content"] == "Переписанный AI текст"
 
 
 async def test_bot_text_without_open_revision_is_ignored(db_session) -> None:

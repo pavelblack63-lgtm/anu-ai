@@ -67,6 +67,14 @@ REVISION ──submit──► IN_REVIEW   (открытый запрос зак
 
 ## 5. AI-доработка
 
+**Автозапуск:** любой запрос на доработку запускает AI сразу — без кнопки
+«Доработать». В Telegram: «На доработку» → комментарий одним сообщением (или «—»
+без замечаний) → бот сам вызывает `RevisionReworkService.rework`, пост возвращается
+в IN_REVIEW новой версией и ревьюеры получают новую карточку. В Dashboard/API:
+`POST /posts/{id}/revision` с комментарием возвращает уже переписанную версию.
+Флаг: `AUTO_REWORK_ENABLED` (по умолчанию true); при недоступном AI пост остаётся
+в REVISION, ошибка показывается человеку (fail-explicit).
+
 `RevisionReworkService` (`app/services/revisions.py`) вызывает `Orchestrator`
 с типом задачи `text_generation` (роль `post_writer`, разрешена без Hermes
 по ADR-006), `json_output=True`. В payload: комментарий ревьюера, текущие

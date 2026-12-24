@@ -132,6 +132,16 @@ OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба 
   запрос закрывается как `addressed`. Детали — `docs/11-REVISION-WORKFLOW.md`, тесты —
   `tests/test_revision_flow.py`.
 
+## Авто-доработка при REVISION
+
+- Любой запрос на доработку (кнопка «На доработку» в Telegram → комментарий или «—»,
+  Dashboard, `POST /posts/{id}/revision`) сразу запускает AI-переписывание:
+  `app/services/auto_rework.py` → `RevisionReworkService.rework` (LLM из настроек БД/.env,
+  оркестратор собирает `app/services/ai_runtime.py`). Пост возвращается в IN_REVIEW
+  версией vN+1, запрос закрывается как `addressed`, карточки уходят через outbox.
+- Если AI недоступен — пост остаётся в REVISION, бот пишет причину и просит
+  отредактировать вручную (ошибка не глотается). Флаг `AUTO_REWORK_ENABLED`.
+
 ## Инварианты и защита (ревью 24.12)
 
 - Время автослота выбирается в `approve()` ДО создания approval (а `next_auto_slot` берёт
