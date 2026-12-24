@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -21,6 +21,11 @@ class PostVersionOut(BaseModel):
     editor_doc: dict[str, Any] | None
     media_ids: list[Any] | None
     content_hash: str
+    fact_check_status: str | None = None
+    fact_check_report: dict[str, Any] | None = None
+    fact_check_advice: dict[str, Any] | None = None
+    fact_checked_by_id: uuid.UUID | None = None
+    fact_checked_at: datetime | None = None
     created_by_id: uuid.UUID | None
     created_at: datetime
 
@@ -73,6 +78,7 @@ class PostOut(BaseModel):
     updated_at: datetime
     current_version: PostVersionOut | None = None
     approval: ApprovalOut | None = None
+    fact_check_required: bool = True
 
 
 class PostCreate(BaseModel):
@@ -97,6 +103,34 @@ class PostUpdate(BaseModel):
 
 class ScheduleRequest(BaseModel):
     scheduled_at: datetime
+
+
+class FactCheckRequest(BaseModel):
+    expected_version_id: uuid.UUID
+    status: Literal["passed", "blocked"]
+    notes: str = Field(min_length=1, max_length=4000)
+    no_factual_claims: bool = False
+    source_urls: list[Annotated[str, Field(max_length=1024)]] = Field(
+        default_factory=list, max_length=30
+    )
+
+
+class FactCheckAdviceRequest(BaseModel):
+    expected_version_id: uuid.UUID
+
+
+class FactFinding(BaseModel):
+    claim: str = Field(min_length=1, max_length=2000)
+    status: Literal["confirmed", "unconfirmed", "error", "needs_clarification"]
+    source: str | None = Field(default=None, max_length=2000)
+    reason: str | None = Field(default=None, max_length=4000)
+    recommendation: str | None = Field(default=None, max_length=4000)
+
+
+class FactCheckAdvice(BaseModel):
+    status: Literal["approved", "needs_revision", "rejected"]
+    findings: list[FactFinding] = Field(max_length=100)
+    verdict: str = Field(default="", max_length=4000)
 
 
 class ApprovalRequest(BaseModel):

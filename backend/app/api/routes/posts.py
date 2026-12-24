@@ -14,11 +14,14 @@ from app.agents.orchestrator import Orchestrator
 from app.api.deps import get_orchestrator, require_auth, require_editor, require_owner
 from app.api.http_errors import adapter_error_to_http
 from app.api.rate_limit import rate_limit_ai
+from app.core.config import get_settings
 from app.db.session import get_session
 from app.domain.models import Post, User
 from app.schemas.posts import (
     ApprovalOut,
     ApprovalRequest,
+    FactCheckAdviceRequest,
+    FactCheckRequest,
     PostCreate,
     PostOut,
     PostRevisionOut,
@@ -30,6 +33,7 @@ from app.schemas.posts import (
     ScheduleRequest,
 )
 from app.services.auth import write_audit
+from app.services.fact_checks import FactCheckService
 from app.services.posts import (
     ApprovalPermissionError,
     PostError,
@@ -53,6 +57,7 @@ async def _build_out(session: AsyncSession, service: PostService, post: Post) ->
         **post_to_dict(post),
         current_version=(PostVersionOut.model_validate(version) if version else None),
         approval=ApprovalOut.model_validate(approval) if approval else None,
+        fact_check_required=get_settings().fact_check_required,
     )
 
 
@@ -403,3 +408,46 @@ async def publish_check(
         raise _http_error(exc) from exc
     allowed, reason = await service.publish_check(post_id)
     return PublishCheckOut(post_id=post_id, allowed=allowed, reason=reason)
+
+
+@router.post("/{post_id}/fact-check", response_model=PostVersionOut)
+async def record_fact_check(
+    post_id: uuid.UUID,
+    payload: FactCheckRequest,
+    actor: User = Depends(require_editor),
+    session: AsyncSession = Depends(get_session),
+) -> PostVersionOut:
+    """Ручная проверка текущей версии; AI сам не выдаёт разрешение."""
+    try:
+        version = await FactCheckService(session).record(post_id, payload, actor)
+    except (PostNotFound, PostStateError, ApprovalPermissionError) as exc:
+        raise _http_error(exc) from exc
+    await session.commit()
+    await session.refresh(version)
+    return PostVersionOut.model_validate(version)
+
+
+@router.post(
+    "/{post_id}/fact-check/advice",
+    response_model=PostVersionOut,
+    dependencies=[Depends(rate_limit_ai)],
+)
+async def suggest_fact_check(
+    post_id: uuid.UUID,
+    payload: FactCheckAdviceRequest,
+    actor: User = Depends(require_editor),
+    orchestrator: Orchestrator = Depends(get_orchestrator),
+    session: AsyncSession = Depends(get_session),
+) -> PostVersionOut:
+    """AI-подсказка, а не автоматическое подтверждение достоверности."""
+    try:
+        version = await FactCheckService(session).advise(
+            post_id, payload.expected_version_id, actor, orchestrator
+        )
+    except (PostNotFound, PostStateError, ApprovalPermissionError) as exc:
+        raise _http_error(exc) from exc
+    except AdapterError as exc:
+        raise adapter_error_to_http(exc) from exc
+    await session.commit()
+    await session.refresh(version)
+    return PostVersionOut.model_validate(version)

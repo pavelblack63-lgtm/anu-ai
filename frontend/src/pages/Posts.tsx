@@ -23,6 +23,7 @@ import {
   PageHeader,
 } from "@/components/shared";
 import { TelegramPreview } from "@/components/TelegramPreview";
+import { FactCheckPanel, factCheckAllowsApproval, factCheckLabel } from "@/components/FactCheckPanel";
 import { VersionDiff } from "@/components/VersionDiff";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -83,6 +84,7 @@ export function PostsPage() {
   const [scheduledAt, setScheduledAt] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [versionsFor, setVersionsFor] = useState<string | null>(null);
+  const [factCheckingFor, setFactCheckingFor] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(
     null,
   );
@@ -117,6 +119,8 @@ export function PostsPage() {
         params: { status: statusFilter || undefined, limit: 100 },
       }),
   });
+
+  const checkingPost = posts.data?.find((post) => post.id === factCheckingFor);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["posts"] });
@@ -413,6 +417,16 @@ export function PostsPage() {
         </Card>
       ) : null}
 
+      {checkingPost?.current_version && (
+        <FactCheckPanel
+          key={checkingPost.current_version.id}
+          post={checkingPost}
+          version={checkingPost.current_version}
+          onSaved={refresh}
+          onClose={() => setFactCheckingFor(null)}
+        />
+      )}
+
       <Card>
         <CardContent className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -496,6 +510,10 @@ export function PostsPage() {
                       </TableCell>
                       <TableCell className="text-sm">
                         v{post.current_version?.version_number ?? "—"}
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {factCheckLabel(post.current_version)}
+                          {post.fact_check_required === false ? " (необязательно)" : ""}
+                        </p>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {formatDate(post.scheduled_at)}
@@ -523,6 +541,13 @@ export function PostsPage() {
                               <Pencil className="h-3.5 w-3.5" /> Редактировать
                             </Button>
                           ) : null}
+                          {canEdit && post.current_version &&
+                          !["PUBLISHED", "PUBLISHING", "CANCELLED"].includes(post.status) ? (
+                            <Button size="sm" variant="outline"
+                              onClick={() => setFactCheckingFor(post.id)}>
+                              Проверка фактов
+                            </Button>
+                          ) : null}
                           {post.status === "REVISION" && canEdit ? (
                             <Button
                               size="sm"
@@ -547,7 +572,7 @@ export function PostsPage() {
                             <Button
                               size="sm"
                               onClick={() => publish.mutate(post.id)}
-                              disabled={publish.isPending}
+                              disabled={publish.isPending || !factCheckAllowsApproval(post)}
                             >
                               <Upload className="h-3.5 w-3.5" /> Опубликовать
                             </Button>
@@ -557,7 +582,7 @@ export function PostsPage() {
                               <Button
                                 size="sm"
                                 onClick={() => approve.mutate(post)}
-                                disabled={approve.isPending || !publishingTarget.data?.channel || !post.current_version}
+                                disabled={approve.isPending || !publishingTarget.data?.channel || !post.current_version || !factCheckAllowsApproval(post)}
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" /> Одобрить
                                 {publishingTarget.data?.channel

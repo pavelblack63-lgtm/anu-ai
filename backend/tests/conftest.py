@@ -27,6 +27,8 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-for-settings-not-for-prod-0
 # Секрет для тестовых JWT (не production), достаточной длины для HS256
 os.environ.setdefault("JWT_SECRET", "test-secret-not-for-production-0123456789abcdef")
 os.environ.setdefault("AUTH_REQUIRED", "false")
+# Базовые тесты жизненного цикла отдельно от фактчека; его тесты включают флаг.
+os.environ.setdefault("FACT_CHECK_REQUIRED", "false")
 # В общих тестах rate limiting выключен; он проверяется отдельно (test_rate_limit.py)
 os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 

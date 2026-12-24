@@ -724,6 +724,15 @@ class PostVersion(Base):
     # Список id медиа (media_assets.id) в порядке публикации
     media_ids: Mapped[list | None] = mapped_column(JSONB)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Verification metadata is version-bound and does not change content.
+    fact_check_status: Mapped[str | None] = mapped_column(String(16))
+    fact_check_hash: Mapped[str | None] = mapped_column(String(64))
+    fact_check_report: Mapped[dict | None] = mapped_column(JSONB)
+    fact_check_advice: Mapped[dict | None] = mapped_column(JSONB)
+    fact_checked_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    fact_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )

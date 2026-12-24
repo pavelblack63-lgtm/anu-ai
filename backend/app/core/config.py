@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     auto_schedule_min_lead_minutes: int = 30
     # Любой запрос на доработку сразу запускает AI-переписывание (без кнопки)
     auto_rework_enabled: bool = True
+    # Проверка фактов обязательна перед согласованием и публикацией.
+    fact_check_required: bool = True
 
     @field_validator("auto_schedule_timezone")
     @classmethod

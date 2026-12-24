@@ -33,10 +33,12 @@ from app.adapters.errors import (
     AdapterUncertain,
 )
 from app.adapters.telegram.base import TelegramBot
+from app.core.config import get_settings
 from app.domain.media_rights import can_use_in_publication
 from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
 from app.services.app_settings import AppSettingsError, AppSettingsService
 from app.services.auth import get_user_roles, write_audit
+from app.services.fact_checks import FactCheckBlocked
 from app.services.posts import PostError, PostNotFound, PostService, PostStateError
 
 logger = logging.getLogger("manu.approval_bot")
@@ -343,6 +345,10 @@ class ApprovalBotService:
                     expected_version_id=notification.post_version_id,
                     expected_telegram_target=notification.telegram_target,
                 )
+            except FactCheckBlocked as exc:
+                # A verification hold is reversible on this exact version.
+                await self._answer(callback_id, str(exc))
+                return {"handled": False, "reason": "fact_check_required"}
             except PostError as exc:
                 notification.status = "expired"
                 await self.session.flush()
@@ -652,6 +658,14 @@ class ApprovalBotService:
             f"Адресат: {_escape(telegram_target or 'не настроен')}",
             f"Время: {scheduled}",
         ]
+        if version.fact_check_status == "blocked":
+            parts.append("Фактчек: заблокирован — нужна ручная сверка")
+        elif version.fact_check_status == "passed":
+            parts.append("Фактчек: ручная проверка записана")
+        elif get_settings().fact_check_required:
+            parts.append("Фактчек: требуется проверка в Dashboard")
+        else:
+            parts.append("Фактчек: обязательная проверка отключена")
         if post.revision_round:
             note = _escape((post.revision_comment or "").strip() or "без комментария")
             parts.append(f"↩️ Доработка, раунд {post.revision_round}: {note}")

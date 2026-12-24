@@ -478,7 +478,9 @@ class PostService:
         if post.status != IN_REVIEW:
             raise PostStateError(f"Согласовать можно только IN_REVIEW, а не {post.status}")
         version = await self._review_version(post_id, expected_version_id)
+        from app.services.fact_checks import assert_fact_check
 
+        await assert_fact_check(self.session, version)
         try:
             telegram_target = await AppSettingsService(self.session).publishing_target()
             expected_target = (
@@ -655,6 +657,9 @@ class PostService:
         if version.content_hash != recomputed_hash:
             raise PublishBlocked("Содержимое версии не совпадает с сохранённым content_hash")
 
+        from app.services.fact_checks import assert_fact_check
+
+        await assert_fact_check(self.session, version)
         approval = await self.active_approval(post_id)
         if approval is None:
             raise PublishBlocked("Нет активного согласования")
