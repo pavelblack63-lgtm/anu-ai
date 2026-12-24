@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from app.core.config import get_settings
 from app.domain.models import (
     AudienceSegment,
     BrandVoiceProfile,
@@ -16,6 +17,7 @@ from app.domain.models import (
     MessageTheme,
     Rubric,
 )
+from app.services.model_configs import ModelConfigService
 
 
 async def test_dashboard_empty(api_client) -> None:
@@ -126,6 +128,69 @@ async def test_dashboard_reflects_real_data(db_session, api_client) -> None:
     assert body["knowledge"] == {"documents": 1, "chunks": 1}
 
 
+async def test_dashboard_uses_database_text_model_before_environment(
+    db_session, api_client, monkeypatch
+) -> None:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "llm_base_url", "https://env.example/v1")
+    monkeypatch.setattr(settings, "llm_api_key", "test-env-key")
+    monkeypatch.setattr(settings, "llm_model_text", "env-text")
+    service = ModelConfigService(db_session)
+    await service.create_config(
+        name="dashboard-disabled", provider="openai", model="disabled",
+        purpose="text", priority=1, enabled=False,
+    )
+    await service.create_config(
+        name="dashboard-text", provider="openai", model="db-text",
+        purpose="text", priority=2, api_key="test-dashboard-key",
+    )
+    await db_session.commit()
+
+    resp = await api_client.get("/api/v1/dashboard/summary")
+    assert resp.status_code == 200
+    status = resp.json()["status"]
+    assert status["llm_configured"] is True
+    assert status["llm_source"] == "database"
+    assert status["llm_model"] == "db-text"
+    assert "test-dashboard-key" not in resp.text
+    assert "test-env-key" not in resp.text
+
+
+async def test_dashboard_uses_anymodel_environment_fallback(api_client, monkeypatch) -> None:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "anymodel_base_url", "https://env.example/v1")
+    monkeypatch.setattr(settings, "anymodel_api_key", "test-env-key")
+    monkeypatch.setattr(settings, "anymodel_text_model", "env-text-only")
+    monkeypatch.setattr(settings, "llm_base_url", "")
+    monkeypatch.setattr(settings, "llm_api_key", "")
+
+    resp = await api_client.get("/api/v1/dashboard/summary")
+    assert resp.status_code == 200
+    status = resp.json()["status"]
+    assert status["llm_configured"] is True
+    assert status["llm_source"] == "env"
+    assert status["llm_model"] == "env-text-only"
+
+
+async def test_dashboard_does_not_count_text_model_without_key(
+    db_session, api_client, monkeypatch
+) -> None:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "llm_api_key", "")
+    monkeypatch.setattr(settings, "anymodel_api_key", "")
+    await ModelConfigService(db_session).create_config(
+        name="dashboard-no-key", provider="openai", model="no-key", purpose="text",
+    )
+    await db_session.commit()
+
+    resp = await api_client.get("/api/v1/dashboard/summary")
+    assert resp.status_code == 200
+    status = resp.json()["status"]
+    assert status["llm_configured"] is False
+    assert status["llm_source"] is None
+    assert status["llm_model"] is None
+
+
 async def test_public_settings_shape(api_client) -> None:
     resp = await api_client.get("/api/v1/settings/public")
     assert resp.status_code == 200
@@ -143,3 +208,19 @@ async def test_public_settings_shape(api_client) -> None:
     # Секретов в ответе нет
     assert "jwt_secret" not in body
     assert "api_key" not in str(body).lower()
+
+
+async def test_unreadable_db_model_key_does_not_report_configured(
+    db_session, api_client, monkeypatch
+):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "llm_api_key", "")
+    monkeypatch.setattr(settings, "anymodel_api_key", "")
+    config = await ModelConfigService(db_session).create_config(
+        name="broken-key", provider="openai", model="test", purpose="text", api_key="test-key",
+    )
+    config.api_key_ciphertext = "invalid-fernet-value"
+    await db_session.commit()
+    response = await api_client.get("/api/v1/dashboard/summary")
+    assert response.status_code == 200
+    assert response.json()["status"]["llm_configured"] is False

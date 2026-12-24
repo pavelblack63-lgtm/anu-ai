@@ -264,6 +264,32 @@ class ModelConfigService:
 
     # --- Разрешение по назначению ---------------------------------------
 
+    async def text_configuration(self) -> tuple[str | None, str | None]:
+        """Конфигурация текстового runtime без сетевого запроса и раскрытия ключа."""
+        settings = get_settings()
+        try:
+            text = await self.resolve_chain("text")
+            embeddings = await self.resolve_chain("embeddings")
+            text_config = text.chain[0] if text.chain else None
+            embed_config = embeddings.chain[0] if embeddings.chain else None
+            primary = text_config or embed_config
+            if primary:
+                key = (self.decrypt_key(primary.api_key_ciphertext)
+                       if primary.api_key_ciphertext
+                       else (settings.llm_api_key or settings.anymodel_api_key))
+                model = text_config.model if text_config else primary.model
+                if primary.base_url and key and model:
+                    return "database", model
+        except ModelConfigError:
+            # Runtime get_llm_adapter_current также переходит на ENV.
+            pass
+        if settings.anymodel_api_key:
+            base, key = settings.anymodel_base_url, settings.anymodel_api_key
+            model = settings.anymodel_text_model or settings.llm_model_text
+        else:
+            base, key, model = settings.llm_base_url, settings.llm_api_key, settings.llm_model_text
+        return ("env", model) if base and key and model else (None, None)
+
     async def resolve_chain(self, purpose: str) -> ResolvedModel:
         """Цепочка моделей для назначения: БД → окружение → пусто."""
         if purpose not in PURPOSES:

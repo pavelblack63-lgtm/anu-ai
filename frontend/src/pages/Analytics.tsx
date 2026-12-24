@@ -286,7 +286,7 @@ export function AnalyticsPage() {
                   );
                 })}
               </div>
-              <div className="flex gap-4 text-xs text-muted-foreground">
+              <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
                 <span className="flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5" /> sending:{" "}
                   {health.data.jobs.sending ?? 0}
@@ -294,6 +294,13 @@ export function AnalyticsPage() {
                 <span className="flex items-center gap-1">
                   <AlertTriangle className="h-3.5 w-3.5" /> needs_review:{" "}
                   {health.data.jobs.needs_review ?? 0}
+                </span>
+                <span className="flex items-center gap-1">
+                  <AlertTriangle className="h-3.5 w-3.5" /> Карточки на сверке:{" "}
+                  {health.data.jobs.outbox_needs_review ?? 0}
+                </span>
+                <span className="flex items-center gap-1">
+                  Ошибки карточек: {health.data.jobs.outbox_failed ?? 0}
                 </span>
               </div>
             </>

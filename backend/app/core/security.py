@@ -16,6 +16,9 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 
 _hasher = PasswordHasher()
 
+# Signed jti distinguishes tokens issued after durable revocation migration.
+DURABLE_JTI_PREFIX = "db2:"
+
 
 class TokenError(Exception):
     """Токен отсутствует, просрочен или недействителен."""
@@ -57,7 +60,7 @@ def create_access_token(
         "iat": int(now.timestamp()),
         "exp": int(expires.timestamp()),
         # jti — идентификатор конкретного токена для отзыва при logout
-        "jti": uuid.uuid4().hex,
+        "jti": DURABLE_JTI_PREFIX + uuid.uuid4().hex,
     }
     token = jwt.encode(payload, secret, algorithm=algorithm)
     return token, int((expires - now).total_seconds())

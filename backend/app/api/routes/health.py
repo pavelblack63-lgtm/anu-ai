@@ -16,10 +16,11 @@ from app import __version__
 from app.api.deps import get_hermes_health_adapter, get_media_root, require_auth
 from app.core.config import get_settings
 from app.db.session import get_session
-from app.domain.models import PublishJob
+from app.domain.models import NotificationOutbox, PublishJob
 from app.schemas.analytics import HealthDetailedOut
 from app.schemas.telegram import HealthOut
 from app.services.app_settings import AppSettingsService
+from app.services.model_configs import ModelConfigService
 
 router = APIRouter(tags=["health"])
 
@@ -144,11 +145,16 @@ async def detailed_health(
         else "not_configured"
     }
     publisher = {"status": "configured" if publishing.ready else "not_configured"}
+    llm_source, llm_model = await ModelConfigService(session).text_configuration()
     llm = {
-        "status": "configured"
-        if settings.llm_base_url and settings.llm_api_key
-        else "not_configured"
+        "status": "configured" if llm_source else "not_configured",
+        "source": llm_source,
+        "model": llm_model,
     }
+    outbox_review = int(await session.scalar(select(func.count()).select_from(NotificationOutbox)
+        .where(NotificationOutbox.status == "needs_review")) or 0)
+    outbox_failed = int(await session.scalar(select(func.count()).select_from(NotificationOutbox)
+        .where(NotificationOutbox.status == "failed")) or 0)
 
     overall = "ok" if db_status == "ok" else "degraded"
     return HealthDetailedOut(
@@ -163,6 +169,7 @@ async def detailed_health(
             "llm": llm,
             "media": media,
         },
-        jobs={"needs_review": needs_review, "sending": sending},
-        attention=needs_review > 0 or sending > 0,
+        jobs={"needs_review": needs_review, "sending": sending,
+              "outbox_needs_review": outbox_review, "outbox_failed": outbox_failed},
+        attention=needs_review > 0 or sending > 0 or outbox_review > 0,
     )

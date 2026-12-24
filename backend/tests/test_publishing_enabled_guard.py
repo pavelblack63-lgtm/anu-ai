@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import select
 
 import app.api.routes.publishing as publishing_routes
-from app.adapters.errors import AdapterResponseError
+from app.adapters.errors import AdapterResponseError, AdapterTimeout
 from app.adapters.storage.local import LocalStorageAdapter
 from app.adapters.telegram.publisher import PublishResult
 from app.api.deps import get_storage_adapter
@@ -270,3 +270,36 @@ async def test_worker_publishes_due_post_when_flag_on(db_session, monkeypatch) -
     assert report["published"] == [{"post_id": str(post.id), "job": "published"}]
     assert len(publisher.calls) == 1
     assert publisher.calls[0]["channel"] == DB_CHANNEL
+
+
+async def test_worker_reports_uncertain_and_continues(db_session, monkeypatch) -> None:
+    from app.adapters.telegram import http_publisher as http_publisher_module
+    from app.workers import tasks as tasks_module
+
+    _patch_all_settings(monkeypatch, _forced_settings(publishing_enabled=True))
+    publisher = FakePublisher()
+    monkeypatch.setattr(http_publisher_module, "HttpTelegramPublisher", lambda token: publisher)
+    original = publisher.publish_post
+
+    async def publish_post(**kwargs):
+        if not publisher.calls:
+            publisher.error = AdapterTimeout("uncertain")
+        else:
+            publisher.error = None
+        return await original(**kwargs)
+
+    monkeypatch.setattr(publisher, "publish_post", publish_post)
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    await AppSettingsService(db_session).save_publishing(token=DB_TOKEN, channel=DB_CHANNEL)
+    due = datetime.now(UTC) - timedelta(minutes=10)
+    first = await _approved_post(db_session, channel.id, owner, scheduled_at=due)
+    second = await _approved_post(
+        db_session, channel.id, owner, scheduled_at=due + timedelta(minutes=1)
+    )
+    await db_session.commit()
+    report = await tasks_module._publish_due_posts()
+    assert report["needs_review"] == [{"post_id": str(first.id), "job": "needs_review"}]
+    assert report["published"] == [{"post_id": str(second.id), "job": "published"}]
+    assert report["failed"] == {}
+    assert len(publisher.calls) == 2

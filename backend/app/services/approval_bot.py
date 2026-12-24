@@ -26,12 +26,17 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.errors import AdapterError, AdapterResponseError
+from app.adapters.errors import (
+    AdapterError,
+    AdapterResponseError,
+    AdapterUnavailable,
+    AdapterUncertain,
+)
 from app.adapters.telegram.base import TelegramBot
 from app.domain.media_rights import can_use_in_publication
 from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
 from app.services.auth import get_user_roles, write_audit
-from app.services.posts import PostError, PostNotFound, PostService
+from app.services.posts import PostError, PostNotFound, PostService, PostStateError
 
 logger = logging.getLogger("manu.approval_bot")
 
@@ -100,6 +105,7 @@ class ApprovalBotService:
         chat_id: int,
         dashboard_url: str,
         allow_approve: bool = True,
+        expected_version_id: uuid.UUID | None = None,
     ) -> TelegramApprovalMessage:
         if self.bot is None:
             raise BotNotConfigured("Telegram Bot токен не настроен")
@@ -112,19 +118,22 @@ class ApprovalBotService:
         if post.status != "IN_REVIEW":
             raise PostError(f"Уведомление отправляется для IN_REVIEW, а не {post.status}")
 
+        if expected_version_id is not None and version.id != expected_version_id:
+            raise PostStateError("Версия публикации изменилась")
+
         token = secrets.token_urlsafe(32)
         text = self._notification_text(post, version, dashboard_url)
         keyboard = self._keyboard(token, dashboard_url, allow_approve=allow_approve)
 
-        # Пост приходит в чат ОДНИМ сообщением: фото с подписью-текстом и
-        # кнопками. Если фото нет или отправка фото не удалась — текст отдельным
-        # сообщением (пост не теряется).
         message = await self._send_card(chat_id, version, text, keyboard)
+        message_id = message.get("message_id")
+        if type(message_id) is not int or message_id <= 0:
+            raise AdapterUncertain("Telegram не подтвердил message_id")
         row = TelegramApprovalMessage(
             post_id=post.id,
             post_version_id=version.id,
             chat_id=chat_id,
-            message_id=message.get("message_id"),
+            message_id=message_id,
             callback_token=token,
             status="pending",
         )
@@ -144,9 +153,9 @@ class ApprovalBotService:
         """Отправляет карточку согласования: фото + подпись + кнопки либо текст.
 
         Одно фото — одно сообщение (sendPhoto: caption + inline-кнопки).
-        2–3 фото — альбом sendMediaGroup с подписью, кнопки отдельным сообщением
+        2–10 фото — альбом sendMediaGroup с подписью, кнопки отдельным сообщением
         «👇» (Telegram не поддерживает кнопки в медиагруппе).
-        Нет фото или сбой адаптера — текстовая карточка (пост не теряется).
+        Нет фото или явный отказ — текст. Неопределённая доставка требует сверки.
         """
         paths = (await self._resolve_media_paths(list(version.media_ids or [])))[:MAX_PREVIEW_MEDIA]
         if paths:
@@ -160,16 +169,27 @@ class ApprovalBotService:
                         parse_mode=parse_mode,
                         reply_markup=keyboard,
                     )
-                await self.bot.send_media_group(
+                album = await self.bot.send_media_group(
                     chat_id, paths, caption=caption, parse_mode=parse_mode
                 )
-            except AdapterError as exc:
+                if len(album) != len(paths) or any(
+                    not isinstance(item, dict)
+                    or type(item.get("message_id")) is not int
+                    or item["message_id"] <= 0
+                    for item in album
+                ):
+                    raise AdapterUncertain("Telegram не подтвердил все фото альбома")
+            except (AdapterUnavailable, AdapterResponseError) as exc:
                 logger.warning(
                     "approval card: фото не отправлено (%s) — шлю текстом", exc, exc_info=True
                 )
             else:
                 if len(paths) > 1:
-                    return await self.bot.send_message(chat_id, "👇", reply_markup=keyboard)
+                    try:
+                        return await self.bot.send_message(chat_id, "👇", reply_markup=keyboard)
+                    except Exception as exc:
+                        # Альбом уже отправлен: повтор всей карточки создаст дубль.
+                        raise AdapterUncertain("Альбом отправлен, кнопки не подтверждены") from exc
         return await self.bot.send_message(chat_id, text, reply_markup=keyboard)
 
     @staticmethod

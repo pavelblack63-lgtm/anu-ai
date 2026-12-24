@@ -105,20 +105,16 @@ async def _publish_due_posts() -> dict[str, Any]:
     from app.services.publishing import PublishingService
 
     now = datetime.now(UTC)
-    report: dict[str, Any] = {"due": 0, "published": [], "failed": {}, "skipped": []}
+    report: dict[str, Any] = {
+        "due": 0, "published": [], "needs_review": [], "failed": {}, "skipped": [],
+    }
 
-    # Storage по общим правилам (вне FastAPI DI)
     storage = build_media_storage()
-
     factory = get_session_factory()
     async with factory() as session:
-        # Единый источник настроек: AppSettingsService (БД → .env), поле за полем.
         resolved = await AppSettingsService(session).publishing()
-        publisher = (
-            HttpTelegramPublisher(resolved.token) if resolved.ready and resolved.token else None
-        )
         stmt = (
-            select(Post)
+            select(Post.id)
             .where(
                 Post.status == "SCHEDULED",
                 Post.scheduled_at.is_not(None),
@@ -126,41 +122,36 @@ async def _publish_due_posts() -> dict[str, Any]:
             )
             .order_by(Post.scheduled_at)
         )
-        posts = (await session.execute(stmt)).scalars().all()
-        report["due"] = len(posts)
-        if not posts:
-            return report
+        post_ids = list((await session.execute(stmt)).scalars().all())
+    report["due"] = len(post_ids)
+    if not post_ids:
+        return report
+    if not resolved.ready or not resolved.token:
+        report["skipped"] = [str(post_id) for post_id in post_ids]
+        logger.warning("publish_due_posts: публикация не настроена, due=%d", len(post_ids))
+        return report
 
-        # Флаг читается здесь, в момент выполнения задачи: посты, поставленные
-        # в очередь при включённом флаге, при выключенном не публикуются.
-        if not resolved.ready:
-            report["skipped"] = [str(post.id) for post in posts]
-            logger.warning(
-                "publish_due_posts: пропуск — публикация не готова "
-                "(enabled=%s, token=%s, channel=%s, due=%d)",
-                resolved.enabled,
-                bool(resolved.token),
-                bool(resolved.channel),
-                len(posts),
-            )
-            return report
-
-        service = PublishingService(
-            session,
-            publisher,
-            storage,
-            resolved.channel,
-        )
-        for post in posts:
-            try:
-                job = await service.publish(post.id)
-            except Exception as exc:  # отчёт по каждому посту, не роняем свип
-                # Публикация не прошла: approval/идемпотентность/Telegram.
-                # Статус не подменяем — сервис уже отразил его честно.
-                logger.warning("publish_due_posts: post %s не опубликован: %s", post.id, exc)
-                report["failed"][str(post.id)] = f"{type(exc).__name__}: {exc}"
-                await session.rollback()
-            else:
-                report["published"].append({"post_id": str(post.id), "job": job.status})
+    publisher = HttpTelegramPublisher(resolved.token)
+    try:
+        for post_id in post_ids:
+            # Отдельная сессия сохраняет независимость постов после rollback.
+            async with factory() as session:
+                service = PublishingService(session, publisher, storage, resolved.channel)
+                try:
+                    job = await service.publish(post_id)
+                except Exception as exc:
+                    logger.warning("publish_due_posts: post %s не опубликован: %s", post_id, exc)
+                    report["failed"][str(post_id)] = f"{type(exc).__name__}: {exc}"
+                    await session.rollback()
+                else:
+                    result = {"post_id": str(post_id), "job": job.status}
+                    if job.status == "published":
+                        report["published"].append(result)
+                    elif job.status in {"needs_review", "sending"}:
+                        report["needs_review"].append(result)
+                    else:
+                        report["failed"][str(post_id)] = f"job status: {job.status}"
+    finally:
+        await publisher.aclose()
 
     return report
