@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 import app.api.routes.telegram_bot as telegram_routes
+from app.adapters.errors import AdapterResponseError
 from app.api.deps import get_telegram_bot_adapter
 from app.core.config import Settings, get_settings
 from app.core.security import create_access_token
@@ -31,6 +32,10 @@ class FakeBot:
         self.edits: list[dict] = []
         self.answers: list[dict] = []
         self.photos: list[dict] = []
+        self.albums: list[dict] = []
+        self.caption_edits: list[dict] = []
+        self.fail_photo = False
+        self.photo_messages: set[int] = set()
         self.me = {"id": 42, "username": "manu_bot", "first_name": "MANU"}
 
     async def get_me(self):
@@ -40,23 +45,60 @@ class FakeBot:
         self.sent.append({"chat_id": chat_id, "text": text, "reply_markup": reply_markup})
         return {"message_id": 500 + len(self.sent)}
 
-    async def send_photo(self, chat_id, photo_path, *, caption=None, reply_markup=None):
+    async def send_photo(
+        self, chat_id, photo_path, *, caption=None, parse_mode="HTML", reply_markup=None
+    ):
+        if self.fail_photo:
+            raise AdapterResponseError("фото: сбой")
         self.photos.append(
             {
                 "chat_id": chat_id,
                 "path": str(photo_path),
                 "caption": caption,
+                "parse_mode": parse_mode,
                 "reply_markup": reply_markup,
             }
         )
-        return {"message_id": 600 + len(self.photos)}
+        message_id = 600 + len(self.photos)
+        self.photo_messages.add(message_id)
+        return {"message_id": message_id}
+
+    async def send_media_group(self, chat_id, paths, *, caption=None, parse_mode="HTML"):
+        if self.fail_photo:
+            raise AdapterResponseError("альбом: сбой")
+        self.albums.append(
+            {
+                "chat_id": chat_id,
+                "paths": [str(path) for path in paths],
+                "caption": caption,
+                "parse_mode": parse_mode,
+            }
+        )
+        return [{"message_id": 700 + index} for index in range(len(paths))]
 
     async def edit_message_text(self, chat_id, message_id, text, *, reply_markup=None):
+        if message_id in self.photo_messages:
+            # как настоящий Bot API: у фото-сообщения нет text
+            raise AdapterResponseError("Telegram Bot API editMessageText: HTTP 400")
         self.edits.append(
             {
                 "chat_id": chat_id,
                 "message_id": message_id,
                 "text": text,
+                "reply_markup": reply_markup,
+            }
+        )
+        return {"message_id": message_id}
+
+    async def edit_message_caption(
+        self, chat_id, message_id, *, caption=None, parse_mode="HTML", reply_markup=None
+    ):
+        self.caption_edits.append(
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "caption": caption,
+                "parse_mode": parse_mode,
                 "reply_markup": reply_markup,
             }
         )
@@ -153,7 +195,9 @@ async def test_notify_sends_keyboard_and_persists(db_session) -> None:
 # =====================================================================
 
 
-async def test_notify_sends_photo_before_card(db_session, tmp_path, monkeypatch) -> None:
+async def test_notify_sends_photo_with_caption_and_keyboard(
+    db_session, tmp_path, monkeypatch
+) -> None:
     from app.core.config import get_settings
     from app.domain.models import MediaAsset
 
@@ -195,6 +239,7 @@ async def test_notify_sends_photo_before_card(db_session, tmp_path, monkeypatch)
     assert bot.photos[0]["path"].endswith("x.jpg")
     assert "Текст поста" in bot.photos[0]["caption"]
     assert "Публикация на согласование" in bot.photos[0]["caption"]
+    assert bot.photos[0]["parse_mode"] == "HTML"
     keyboard = bot.photos[0]["reply_markup"]["inline_keyboard"]
     assert keyboard[0][0]["callback_data"].startswith("approve:")
     # отдельного текстового сообщения нет
@@ -236,7 +281,130 @@ async def test_notify_caption_fits_telegram_limit(db_session, tmp_path, monkeypa
     )
     assert len(bot.photos) == 1
     assert len(bot.photos[0]["caption"]) <= 1024
-    assert bot.photos[0]["caption"].endswith("…")
+    assert "текст сокращён" in bot.photos[0]["caption"]
+    # обрезанный HTML снимается до текста: тегов в подписи нет
+    assert "<b>" not in bot.photos[0]["caption"]
+    assert bot.photos[0]["parse_mode"] is None
+
+
+async def test_notify_album_for_two_photos(db_session, tmp_path, monkeypatch) -> None:
+    from app.core.config import get_settings
+    from app.domain.models import MediaAsset
+
+    monkeypatch.setattr(get_settings(), "media_root", str(tmp_path))
+    pics = tmp_path / "pics"
+    pics.mkdir()
+    ids: list[str] = []
+    channel = await _channel(db_session)
+    for index in range(2):
+        (pics / f"p{index}.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
+        media = MediaAsset(
+            channel_id=channel.id,
+            identity=f"generated:album:{index}",
+            kind="generated_image",
+            source_type="generated",
+            status="copied",
+            local_path=f"pics/p{index}.jpg",
+            rights_status="owned",
+        )
+        db_session.add(media)
+        await db_session.flush()
+        ids.append(str(media.id))
+    service_posts = PostService(db_session)
+    post, _ = await service_posts.create(
+        channel_id=channel.id, title="Альбом", content="Текст альбома", media_ids=ids
+    )
+    await service_posts.submit(post.id)
+    bot = FakeBot()
+    await ApprovalBotService(db_session, bot).notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    assert len(bot.albums) == 1
+    assert len(bot.albums[0]["paths"]) == 2
+    assert "Текст альбома" in bot.albums[0]["caption"]
+    assert bot.photos == []
+    # кнопки под альбомом — отдельным сообщением-носителем
+    assert len(bot.sent) == 1
+    assert bot.sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"].startswith(
+        "approve:"
+    )
+
+
+async def test_notify_falls_back_to_text_when_photo_fails(
+    db_session, tmp_path, monkeypatch
+) -> None:
+    from app.core.config import get_settings
+    from app.domain.models import MediaAsset
+
+    monkeypatch.setattr(get_settings(), "media_root", str(tmp_path))
+    pics = tmp_path / "pics"
+    pics.mkdir()
+    (pics / "x.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
+    channel = await _channel(db_session)
+    media = MediaAsset(
+        channel_id=channel.id,
+        identity="generated:fallback",
+        kind="generated_image",
+        source_type="generated",
+        status="copied",
+        local_path="pics/x.jpg",
+        rights_status="owned",
+    )
+    db_session.add(media)
+    await db_session.flush()
+    service_posts = PostService(db_session)
+    post, _ = await service_posts.create(
+        channel_id=channel.id,
+        title="Сбой фото",
+        content="Текст поста",
+        media_ids=[str(media.id)],
+    )
+    await service_posts.submit(post.id)
+    bot = FakeBot()
+    bot.fail_photo = True
+    notification = await ApprovalBotService(db_session, bot).notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    assert notification.status == "pending"
+    assert len(bot.sent) == 1
+    assert "Текст поста" in bot.sent[0]["text"]
+    assert bot.sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"].startswith(
+        "approve:"
+    )
+
+
+async def test_media_without_rights_not_sent_to_chat(db_session, tmp_path, monkeypatch) -> None:
+    from app.core.config import get_settings
+    from app.domain.models import MediaAsset
+
+    monkeypatch.setattr(get_settings(), "media_root", str(tmp_path))
+    pics = tmp_path / "pics"
+    pics.mkdir()
+    (pics / "x.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
+    channel = await _channel(db_session)
+    media = MediaAsset(
+        channel_id=channel.id,
+        identity="generated:unclear",
+        kind="generated_image",
+        source_type="generated",
+        status="copied",
+        local_path="pics/x.jpg",
+        rights_status="unclear",
+    )
+    db_session.add(media)
+    await db_session.flush()
+    service_posts = PostService(db_session)
+    post, _ = await service_posts.create(
+        channel_id=channel.id, title="Без прав", content="Текст", media_ids=[str(media.id)]
+    )
+    await service_posts.submit(post.id)
+    bot = FakeBot()
+    await ApprovalBotService(db_session, bot).notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    assert bot.photos == []
+    assert bot.albums == []
+    assert len(bot.sent) == 1
 
 
 async def test_notify_without_media_does_not_send_photo(db_session) -> None:
@@ -299,6 +467,54 @@ async def test_callback_approve_by_owner(db_session) -> None:
     audit = await db_session.scalar(select(AuditLog).where(AuditLog.action == "telegram_approve"))
     assert audit is not None
     assert audit.entity_id == str(post.id)
+
+
+async def test_callback_on_photo_card_edits_caption(db_session, tmp_path, monkeypatch) -> None:
+    from app.core.config import get_settings
+    from app.domain.models import MediaAsset
+
+    monkeypatch.setattr(get_settings(), "media_root", str(tmp_path))
+    pics = tmp_path / "pics"
+    pics.mkdir()
+    (pics / "x.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    media = MediaAsset(
+        channel_id=channel.id,
+        identity="generated:cbphoto",
+        kind="generated_image",
+        source_type="generated",
+        status="copied",
+        local_path="pics/x.jpg",
+        rights_status="owned",
+    )
+    db_session.add(media)
+    await db_session.flush()
+    service_posts = PostService(db_session)
+    post, _ = await service_posts.create(
+        channel_id=channel.id,
+        title="Фото-карточка",
+        content="Текст поста",
+        media_ids=[str(media.id)],
+    )
+    await service_posts.submit(post.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    assert notification.message_id in bot.photo_messages
+
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=555), owner_telegram_id=555
+    )
+    await db_session.flush()
+    assert result["handled"] is True
+    # editMessageText по фото не проходит → правится caption
+    assert bot.edits == []
+    assert len(bot.caption_edits) == 1
+    assert "одобрена" in bot.caption_edits[0]["caption"]
+    assert bot.caption_edits[0]["reply_markup"] == {"inline_keyboard": []}
 
 
 async def test_callback_from_stranger_rejected(db_session) -> None:

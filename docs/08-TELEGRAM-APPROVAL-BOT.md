@@ -10,7 +10,7 @@
 | Компонент | Файл | Назначение |
 |-----------|------|-----------|
 | `TelegramBot` (Protocol) | `app/adapters/telegram/base.py` | контракт Bot API |
-| `HttpTelegramBot` | `app/adapters/telegram/http_bot.py` | getMe, sendMessage, editMessageText, answerCallbackQuery, setWebhook |
+| `HttpTelegramBot` | `app/adapters/telegram/http_bot.py` | getMe, sendMessage, sendPhoto, sendMediaGroup, editMessageText, editMessageCaption, answerCallbackQuery, setWebhook |
 | `ApprovalBotService` | `app/services/approval_bot.py` | уведомления, callback, проверка OWNER |
 | `TelegramApprovalMessage` | `app/domain/models.py` | уведомление + одноразовый токен |
 | API | `app/api/routes/telegram_bot.py` | status, me, notify, webhook, set-webhook |
@@ -22,13 +22,18 @@
 1. Публикация переводится в `IN_REVIEW` (`POST /posts/{id}/submit`).
 2. OWNER нажимает «В Telegram» в Dashboard →
    `POST /api/v1/telegram/notify/{post_id}`.
-3. Бот отправляет сообщение с версией, временем, текстом и кнопками:
-   «Одобрить», «Отклонить», «На доработку», «Открыть Dashboard».
+3. Бот отправляет карточку с версией, временем, текстом и кнопками
+   «Одобрить», «Отклонить», «На доработку», «Открыть Dashboard»:
+   * одно фото — одно сообщение: `sendPhoto`, caption = текст карточки,
+     кнопки inline под фото (caption режется до 1024; для длинного текста
+     HTML снимается до простого текста и добавляется пометка об обрезке);
+   * 2–3 фото — `sendMediaGroup` с подписью, кнопки отдельным сообщением «👇»;
+   * фото нет, права не `owned/clear` или сбой адаптера — текстовая карточка.
 4. Нажатие приходит вебхуком `POST /api/v1/telegram/webhook`
    (заголовок `X-Telegram-Bot-Api-Secret-Token`).
 5. Бот проверяет владельца и роль OWNER, версию публикации и одноразовый
    токен, затем вызывает тот же `PostService.approve/reject`.
-6. Сообщение редактируется: кнопки убираются, показывается результат.
+6. Сообщение редактируется: для текстовой карточки `editMessageText`, для фото-карточки — `editMessageCaption`; кнопки убираются, показывается результат.
 
 Бот **не публикует**: он только меняет статус согласования. Публикация —
 Этап 9, отдельный Publishing Service с отдельным токеном.
@@ -114,8 +119,9 @@ OWNER_TELEGRAM_ID=123456789 \
   профилю OWNER и проверен живой отправкой сообщения. Публичный
   `TELEGRAM_WEBHOOK_URL` отсутствует, поэтому callback-кнопки ещё не
   проверены (нужен публичный HTTPS).
-* В уведомлении показывается текст; отправка фото/альбомов — при появлении
-  медиа-пайплайна публикации (Этап 9).
+* В карточке показываются фото версии (до 3, с правами `owned`/`clear`) —
+  `sendPhoto` (одно фото) или `sendMediaGroup` (2–3 фото); длинный текст
+  карточки в подписи сокращается с пометкой «полный текст в Dashboard».
 * Long polling не реализован — только вебхук (рекомендуемый Telegram способ).
 * Этап 9 (Publishing Engine) должен использовать `PostService.assert_publishable`
   непосредственно перед отправкой и отдельный токен с правами публикации.

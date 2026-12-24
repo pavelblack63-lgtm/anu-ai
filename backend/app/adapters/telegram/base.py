@@ -7,6 +7,7 @@ Service (Этап 9) с отдельным токеном.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -31,11 +32,37 @@ class TelegramBot(Protocol):
     async def send_photo(
         self,
         chat_id: int,
-        photo_path: Any,
+        photo_path: Path,
         *,
         caption: str | None = None,
+        parse_mode: str | None = "HTML",
         reply_markup: dict[str, Any] | None = None,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """POST /sendPhoto (multipart). Возвращает объект Message."""
+        ...
+
+    async def send_media_group(
+        self,
+        chat_id: int,
+        paths: list[Path],
+        *,
+        caption: str | None = None,
+        parse_mode: str | None = "HTML",
+    ) -> list[dict[str, Any]]:
+        """POST /sendMediaGroup (multipart, 2–10 фото). Возвращает список Message."""
+        ...
+
+    async def edit_message_caption(
+        self,
+        chat_id: int,
+        message_id: int,
+        *,
+        caption: str | None = None,
+        parse_mode: str | None = "HTML",
+        reply_markup: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """POST /editMessageCaption — правка подписи фото-сообщения."""
+        ...
 
     async def edit_message_text(
         self,

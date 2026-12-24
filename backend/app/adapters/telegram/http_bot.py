@@ -18,6 +18,8 @@ from app.adapters.errors import (
     AdapterUnavailable,
 )
 
+MAX_CAPTION = 1024
+
 
 class HttpTelegramBot:
     """Клиент официального Telegram Bot API."""
@@ -42,11 +44,21 @@ class HttpTelegramBot:
         if self._owns_client:
             await self._client.aclose()
 
-    async def _call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
+    async def _request(
+        self,
+        method: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        files: dict[str, tuple[str, Any, str]] | None = None,
+    ) -> Any:
+        """Единая отправка в Bot API: JSON-запрос или multipart (files)."""
         # Токен в пути, но не в тексте ошибок
-        path = f"/bot{self._token}/{method}"
+        url = f"{self._base_url}/bot{self._token}/{method}"
         try:
-            response = await self._client.post(f"{self._base_url}{path}", json=payload or {})
+            if files is None:
+                response = await self._client.post(url, json=payload or {})
+            else:
+                response = await self._client.post(url, data=payload or {}, files=files)
         except httpx.TimeoutException as exc:
             raise AdapterTimeout(f"Telegram Bot API: таймаут {method}") from exc
         except httpx.HTTPError as exc:
@@ -64,6 +76,9 @@ class HttpTelegramBot:
                 description = str(data.get("description") or "")[:200]
             raise AdapterResponseError(f"Telegram Bot API {method}: {description or 'ошибка'}")
         return data.get("result")
+
+    async def _call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
+        return await self._request(method, payload)
 
     async def get_me(self) -> dict[str, Any]:
         result = await self._call("getMe")
@@ -115,38 +130,87 @@ class HttpTelegramBot:
         photo_path: Path,
         *,
         caption: str | None = None,
+        parse_mode: str | None = "HTML",
         reply_markup: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Фото в чат (multipart) — для карточек согласования с медиа."""
-        path = f"/bot{self._token}/sendPhoto"
+        """Фото в чат (multipart sendPhoto) — для карточек согласования с медиа."""
+        if not photo_path.is_file():
+            raise AdapterResponseError("Telegram Bot API sendPhoto: файл не найден")
         data: dict[str, Any] = {"chat_id": str(chat_id)}
         if caption:
-            data["caption"] = caption[:1024]
-            data["parse_mode"] = "HTML"
+            data["caption"] = caption[:MAX_CAPTION]
+            if parse_mode:
+                data["parse_mode"] = parse_mode
         if reply_markup:
             data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
         try:
             with photo_path.open("rb") as file_handle:
-                response = await self._client.post(
-                    f"{self._base_url}{path}",
-                    data=data,
+                result = await self._request(
+                    "sendPhoto",
+                    data,
                     files={"photo": (photo_path.name, file_handle, "application/octet-stream")},
                 )
-        except httpx.TimeoutException as exc:
-            raise AdapterTimeout("Telegram Bot API: таймаут sendPhoto") from exc
-        except httpx.HTTPError as exc:
-            raise AdapterUnavailable("Telegram Bot API недоступен (sendPhoto)") from exc
-        if response.status_code >= 400:
-            raise AdapterResponseError(
-                f"Telegram Bot API sendPhoto: HTTP {response.status_code}"
-            )
+        except OSError as exc:
+            raise AdapterResponseError("Telegram Bot API sendPhoto: файл недоступен") from exc
+        return result if isinstance(result, dict) else {}
+
+    async def send_media_group(
+        self,
+        chat_id: int,
+        paths: list[Path],
+        *,
+        caption: str | None = None,
+        parse_mode: str | None = "HTML",
+    ) -> list[dict[str, Any]]:
+        """Альбом 2–10 фото (multipart sendMediaGroup); caption — на первом фото."""
+        if not paths:
+            return []
+        media: list[dict[str, Any]] = []
+        for index in range(len(paths)):
+            item: dict[str, Any] = {"type": "photo", "media": f"attach://file{index}"}
+            if index == 0 and caption:
+                item["caption"] = caption[:MAX_CAPTION]
+                if parse_mode:
+                    item["parse_mode"] = parse_mode
+            media.append(item)
+        data = {"chat_id": str(chat_id), "media": json.dumps(media, ensure_ascii=False)}
+        files: dict[str, tuple[str, Any, str]] = {}
+        handles = []
         try:
-            payload = response.json()
-        except ValueError as exc:
-            raise AdapterResponseError("Telegram Bot API sendPhoto: некорректный JSON") from exc
-        if not isinstance(payload, dict) or not payload.get("ok"):
-            raise AdapterResponseError("Telegram Bot API sendPhoto: ошибка")
-        result = payload.get("result")
+            for index, path in enumerate(paths):
+                if not path.is_file():
+                    raise AdapterResponseError("Telegram Bot API sendMediaGroup: файл не найден")
+                file_handle = path.open("rb")
+                handles.append(file_handle)
+                files[f"file{index}"] = (path.name, file_handle, "application/octet-stream")
+            result = await self._request("sendMediaGroup", data, files=files)
+        except OSError as exc:
+            raise AdapterResponseError("Telegram Bot API sendMediaGroup: файл недоступен") from exc
+        finally:
+            for file_handle in handles:
+                file_handle.close()
+        return result if isinstance(result, list) else []
+
+    async def edit_message_caption(
+        self,
+        chat_id: int,
+        message_id: int,
+        *,
+        caption: str | None = None,
+        parse_mode: str | None = "HTML",
+        reply_markup: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """POST /editMessageCaption — правка подписи фото-сообщения."""
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "caption": (caption or "")[:MAX_CAPTION],
+        }
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        result = await self._call("editMessageCaption", payload)
         return result if isinstance(result, dict) else {}
 
     async def edit_message_text(

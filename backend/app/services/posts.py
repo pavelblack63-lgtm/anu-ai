@@ -86,6 +86,7 @@ def _utc(value: datetime | None) -> datetime | None:
         return None
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
+
 SLOT_CONFLICT_WINDOW = timedelta(minutes=45)
 
 
@@ -373,9 +374,7 @@ class PostService:
         await self._assert_editor(actor)
         post = await self.get(post_id)
         if post.status != IN_REVIEW:
-            raise PostStateError(
-                f"Вернуть на доработку можно только IN_REVIEW, а не {post.status}"
-            )
+            raise PostStateError(f"Вернуть на доработку можно только IN_REVIEW, а не {post.status}")
         version = await self.current_version(post_id)
         if version is None:
             raise PostStateError("У публикации нет версии")
@@ -510,14 +509,18 @@ class PostService:
     async def busy_slots(self, now: datetime) -> set[datetime]:
         """Занятые слоты: время будущих SCHEDULED/PUBLISHING/APPROVED постов."""
         rows = (
-            await self.session.execute(
-                select(Post.scheduled_at).where(
-                    Post.status.in_({SCHEDULED, PUBLISHING, APPROVED}),
-                    Post.scheduled_at.is_not(None),
-                    Post.scheduled_at >= now - SLOT_CONFLICT_WINDOW,
+            (
+                await self.session.execute(
+                    select(Post.scheduled_at).where(
+                        Post.status.in_({SCHEDULED, PUBLISHING, APPROVED}),
+                        Post.scheduled_at.is_not(None),
+                        Post.scheduled_at >= now - SLOT_CONFLICT_WINDOW,
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         return {_utc(value) for value in rows if value is not None}
 
     async def next_auto_slot(self, now: datetime | None = None) -> datetime:
@@ -537,22 +540,17 @@ class PostService:
         return candidate
 
     async def auto_schedule_after_approval(self, post_id: uuid.UUID) -> Post:
-        """APPROVED → SCHEDULED: время уже есть или назначается ближайший слот.
+        """APPROVED → SCHEDULED, если время уже зафиксировано согласованием.
 
-        Автослот не аннулирует одобрение: post.scheduled_at и
-        approval.scheduled_at обновляются вместе до вызова mark_scheduled.
-        Если автослот выключен и время не задано — пост остаётся APPROVED.
+        Инвариант approval: время согласования не меняется после одобрения.
+        Слот без времени выбирается в approve() ДО создания approval (там
+        post.scheduled_at и approval.scheduled_at получают одно значение).
+        Пост без времени (автослот выключен/старые данные) остаётся APPROVED.
         """
         post = await self.get(post_id)
         if post.scheduled_at is None:
-            if not get_settings().auto_schedule_enabled:
-                return post
-            slot = await self.next_auto_slot()
-            post.scheduled_at = slot
-            approval = await self.active_approval(post_id)
-            if approval is not None:
-                approval.scheduled_at = slot
-            await self.session.flush()
+            logger.warning("автослот: пост %s одобрен без времени — остаётся APPROVED", post_id)
+            return post
         return await self.mark_scheduled(post_id)
 
     async def cancel(self, post_id: uuid.UUID) -> Post:

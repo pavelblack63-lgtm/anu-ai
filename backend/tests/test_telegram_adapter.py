@@ -23,6 +23,9 @@ def _handler(calls: list[httpx.Request], *, fail: bool = False):
             "getMe": {"id": 42, "username": "manu_bot", "first_name": "MANU"},
             "sendMessage": {"message_id": 101, "text": "ok"},
             "editMessageText": {"message_id": 101, "text": "edited"},
+            "editMessageCaption": {"message_id": 101, "caption": "edited"},
+            "sendPhoto": {"message_id": 201, "photo": []},
+            "sendMediaGroup": [{"message_id": 301}, {"message_id": 302}],
             "answerCallbackQuery": True,
             "setWebhook": True,
         }
@@ -76,3 +79,59 @@ async def test_bot_errors_do_not_leak_token() -> None:
 async def test_bot_requires_token() -> None:
     with pytest.raises(AdapterUnavailable):
         HttpTelegramBot("")
+
+
+async def test_send_photo_multipart_and_missing_file(tmp_path) -> None:
+    calls: list[httpx.Request] = []
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_handler(calls)))
+    bot = HttpTelegramBot(TOKEN, client=client)
+    photo = tmp_path / "a.jpg"
+    photo.write_bytes(b"\xff\xd8\xff\xe0jpeg")
+
+    result = await bot.send_photo(
+        555,
+        photo,
+        caption="Подпись",
+        reply_markup={"inline_keyboard": []},
+    )
+    assert result["message_id"] == 201
+    request = next(c for c in calls if c.url.path.endswith("/sendPhoto"))
+    assert request.headers["content-type"].startswith("multipart/form-data")
+    body = request.content
+    assert b'name="photo"' in body
+    assert b'name="caption"' in body
+    assert "Подпись".encode() in body
+    assert b'name="reply_markup"' in body
+
+    with pytest.raises(AdapterResponseError):
+        await bot.send_photo(555, tmp_path / "missing.jpg", caption="x")
+    await client.aclose()
+
+
+async def test_send_media_group_and_edit_caption(tmp_path) -> None:
+    calls: list[httpx.Request] = []
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_handler(calls)))
+    bot = HttpTelegramBot(TOKEN, client=client)
+    first = tmp_path / "a.jpg"
+    second = tmp_path / "b.jpg"
+    first.write_bytes(b"\xff\xd8\xff\xe0a")
+    second.write_bytes(b"\xff\xd8\xff\xe0b")
+
+    album = await bot.send_media_group(555, [first, second], caption="Альбом")
+    assert [item["message_id"] for item in album] == [301, 302]
+    request = next(c for c in calls if c.url.path.endswith("/sendMediaGroup"))
+    body = request.content
+    assert b'name="media"' in body
+    assert b"attach://file0" in body and b"attach://file1" in body
+    assert b'"parse_mode": "HTML"' in body
+    assert b'name="file0"' in body and b'name="file1"' in body
+
+    edited = await bot.edit_message_caption(
+        555, 302, caption="Итог", reply_markup={"inline_keyboard": []}
+    )
+    assert edited["message_id"] == 101
+    edit = next(c for c in calls if c.url.path.endswith("/editMessageCaption"))
+    payload = json.loads(edit.content)
+    assert payload["caption"] == "Итог"
+    assert payload["parse_mode"] == "HTML"
+    await client.aclose()

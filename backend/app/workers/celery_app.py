@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 
 # gevent не используется намеренно: monkey-patching ломает asyncio/asyncpg
@@ -17,6 +18,7 @@ import sys
 # Worker работает на prefork pool — см. app/workers/tasks.py:run_async
 # (свой event loop на задачу + dispose пула после неё).
 from celery import Celery
+from celery.signals import worker_process_init
 
 from app.core.config import get_settings
 
@@ -27,14 +29,10 @@ _BACKEND = _settings.celery_result_backend or _settings.redis_url
 celery_app = Celery("manu", broker=_BROKER, backend=_BACKEND)
 
 # Сброс engine при инициализации worker'а (важно для asyncpg + prefork pool)
-import logging
-
-from celery.signals import worker_process_init
-
 _logger = logging.getLogger(__name__)
 _handler = logging.StreamHandler(sys.stdout)
 _handler.setLevel(logging.INFO)
-_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+_formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 _handler.setFormatter(_formatter)
 _logger.addHandler(_handler)
 _logger.setLevel(logging.INFO)
@@ -44,11 +42,13 @@ _logger.propagate = True
 print("REGISTERING worker_process_init SIGNAL HANDLER", flush=True)
 _logger.info("REGISTERING worker_process_init SIGNAL HANDLER")
 
+
 @worker_process_init.connect
 def _reset_engine_on_worker_init(**kwargs):
     print("WORKER_PROCESS_INIT SIGNAL RECEIVED", flush=True)
     _logger.info("worker_process_init signal received, resetting engine")
     import app.db.session as _session
+
     # Properly dispose old engine to close parent's connections
     if _session._engine is not None:
         print("Disposing old engine", flush=True)
@@ -59,15 +59,18 @@ def _reset_engine_on_worker_init(**kwargs):
     _session._session_factory = None
     print("Engine reset complete", flush=True)
 
+
 # Register signal handler immediately
 print("REGISTERED worker_process_init SIGNAL HANDLER", flush=True)
 _logger.info("REGISTERED worker_process_init SIGNAL HANDLER")
 
 # Автоматический поиск задач без импорта на уровне модуля
-celery_app.autodiscover_tasks([
-    "app.workers.tasks",
-    "app.workers.hourly_tasks",
-])
+celery_app.autodiscover_tasks(
+    [
+        "app.workers.tasks",
+        "app.workers.hourly_tasks",
+    ]
+)
 
 celery_app.conf.update(
     task_serializer="json",
@@ -97,4 +100,3 @@ celery_app.conf.update(
         # helper manu_push_post.py) — Celery-задача generate-hourly-posts отключена.
     },
 )
-

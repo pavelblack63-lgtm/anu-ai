@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import html
 import logging
+import re
 import secrets
 import uuid
 from datetime import UTC, datetime
@@ -25,8 +26,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.errors import AdapterError
+from app.adapters.errors import AdapterError, AdapterResponseError
 from app.adapters.telegram.base import TelegramBot
+from app.domain.media_rights import can_use_in_publication
 from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
 from app.services.auth import get_user_roles, write_audit
 from app.services.posts import PostError, PostNotFound, PostService
@@ -137,68 +139,50 @@ class ApprovalBotService:
         text: str,
         keyboard: dict[str, Any],
     ) -> dict[str, Any]:
-        """Отправляет карточку: фото с подписью и кнопками либо только текст.
+        """Отправляет карточку согласования: фото + подпись + кнопки либо текст.
 
-        Правило постановки: пост идёт в чат ОДНИМ сообщением — фото + подпись
-        (текст карточки) + inline-кнопки. Для нескольких фото используется
-        медиагруппа с подписью, кнопки тогда уходят следующим сообщением.
+        Одно фото — одно сообщение (sendPhoto: caption + inline-кнопки).
+        2–3 фото — альбом sendMediaGroup с подписью, кнопки отдельным сообщением
+        «👇» (Telegram не поддерживает кнопки в медиагруппе).
+        Нет фото или сбой адаптера — текстовая карточка (пост не теряется).
         """
-        sender = getattr(self.bot, "send_photo", None)
         paths = (await self._resolve_media_paths(list(version.media_ids or [])))[:3]
-        if paths and sender is not None:
-            caption = self._caption_text(text)
+        if paths:
+            caption, parse_mode = self._caption_text(text)
             try:
                 if len(paths) == 1:
-                    return await sender(
-                        chat_id, paths[0], caption=caption, reply_markup=keyboard
+                    return await self.bot.send_photo(
+                        chat_id,
+                        paths[0],
+                        caption=caption,
+                        parse_mode=parse_mode,
+                        reply_markup=keyboard,
                     )
-                album_ok = await self._send_album(chat_id, paths, caption)
-                if album_ok:
+                await self.bot.send_media_group(
+                    chat_id, paths, caption=caption, parse_mode=parse_mode
+                )
+            except AdapterError as exc:
+                logger.warning(
+                    "approval card: фото не отправлено (%s) — шлю текстом", exc, exc_info=True
+                )
+            else:
+                if len(paths) > 1:
                     return await self.bot.send_message(chat_id, "👇", reply_markup=keyboard)
-            except Exception as exc:
-                logger.warning("approval card: фото не отправлено (%s) — шлю текстом", exc)
         return await self.bot.send_message(chat_id, text, reply_markup=keyboard)
 
     @staticmethod
-    def _caption_text(text: str) -> str:
-        """Текст карточки под лимит подписи Telegram (caption)."""
+    def _caption_text(text: str) -> tuple[str, str | None]:
+        """Подпись к фото: (текст, parse_mode). Длинный текст режется безопасно.
+
+        Для обрезки HTML снимается до простого текста (parse_mode=None), чтобы
+        не разрезать тег/сущность; в конец добавляется пометка об обрезке.
+        """
         if len(text) <= MAX_CAPTION:
-            return text
-        cut = text[: MAX_CAPTION - 1]
-        # не рвать HTML-сущность/тег посередине
-        amp = cut.rfind("&")
-        if amp != -1 and cut.find(";", amp) == -1 and len(cut) - amp <= 8:
-            cut = cut[:amp]
-        return cut + "…"
-
-    async def _send_album(
-        self, chat_id: int, paths: list[Path], caption: str
-    ) -> bool:
-        """Медиагруппа из 2–3 фото с подписью (caption — на первом)."""
-        import json
-
-        caller = getattr(self.bot, "_call", None)
-        if caller is None:
-            return False
-        media = [
-            {"type": "photo", "media": f"attach://file{i}", "caption": caption}
-            if i == 0
-            else {"type": "photo", "media": f"attach://file{i}"}
-            for i in range(len(paths))
-        ]
-        payload = {"chat_id": str(chat_id), "media": json.dumps(media, ensure_ascii=False)}
-        files: dict[str, Any] = {}
-        opened = []
-        try:
-            for i, path in enumerate(paths):
-                fh = path.open("rb")
-                opened.append(fh)
-                files[f"file{i}"] = (path.name, fh, "application/octet-stream")
-            result = await caller("sendMediaGroup", payload, files=files)
-        finally:
-            for fh in opened:
-                fh.close()
-        return isinstance(result, list) and len(result) > 0
+            return text, "HTML"
+        plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+        mark = "…\n(текст сокращён — полный текст в Dashboard)"
+        limit = MAX_CAPTION - len(mark)
+        return plain[:limit].rstrip() + mark, None
 
     async def _resolve_media_paths(self, media_ids: list) -> list[Path]:
         """Локальные пути медиа версии (в порядке media_ids), только существующие файлы."""
@@ -222,8 +206,10 @@ class ApprovalBotService:
             allowed_mime={item.strip() for item in settings.media_allowed_mime.split(",")},
         )
         rows = (
-            await self.session.execute(select(MediaAsset).where(MediaAsset.id.in_(ids)))
-        ).scalars().all()
+            (await self.session.execute(select(MediaAsset).where(MediaAsset.id.in_(ids))))
+            .scalars()
+            .all()
+        )
         by_id = {asset.id: asset for asset in rows}
         paths: list[Path] = []
         for media_id in ids:
@@ -234,8 +220,11 @@ class ApprovalBotService:
                 path = storage.resolve(asset.local_path)
             except Exception:
                 continue
-            if path.is_file():
-                paths.append(path)
+            allowed, reason = can_use_in_publication(asset.rights_status, has_file=path.is_file())
+            if not allowed:
+                logger.warning("approval card: медиа %s не показано: %s", media_id, reason)
+                continue
+            paths.append(path)
         return paths
 
     # --- Callback -------------------------------------------------------
@@ -309,9 +298,6 @@ class ApprovalBotService:
         if action == "approve":
             try:
                 await posts.approve(notification.post_id, user)
-                # APPROVED → SCHEDULED: время из карточки или автослот сетки
-                with contextlib.suppress(PostError):
-                    await posts.auto_schedule_after_approval(notification.post_id)
             except PostError as exc:
                 notification.status = "expired"
                 await self.session.flush()
@@ -328,6 +314,18 @@ class ApprovalBotService:
                 detail={"notification_id": str(notification.id)},
             )
             result_text = "✅ Публикация одобрена"
+            # APPROVED → SCHEDULED: время уже назначено согласованием (автослот
+            # выбирается в approve до создания approval) — здесь только переход.
+            try:
+                await posts.auto_schedule_after_approval(notification.post_id)
+            except PostError as exc:
+                logger.warning(
+                    "автослот: пост %s одобрен, но не запланирован: %s",
+                    notification.post_id,
+                    exc,
+                    exc_info=True,
+                )
+                result_text = "✅ Публикация одобрена, ⚠️ время не назначено — проверьте расписание"
         elif action == "reject":
             reason = "Отклонено через Telegram"
             try:
@@ -519,6 +517,17 @@ class ApprovalBotService:
                 title,
                 reply_markup={"inline_keyboard": []},
             )
+        except AdapterResponseError:
+            # Фото-сообщение: у него caption, а не text — editMessageText даёт 400.
+            try:
+                await self.bot.edit_message_caption(
+                    notification.chat_id,
+                    notification.message_id,
+                    caption=title,
+                    reply_markup={"inline_keyboard": []},
+                )
+            except AdapterError as exc:
+                return str(exc)
         except AdapterError as exc:
             return str(exc)
         return None

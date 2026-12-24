@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -39,6 +39,8 @@ from app.services.posts import (
     post_to_dict,
 )
 from app.services.revisions import RevisionReworkService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/posts", tags=["posts"])
 
@@ -167,9 +169,16 @@ async def approve_post(
     service = PostService(session)
     try:
         approval = await service.approve(post_id, owner)
-        # Одобренному посту без времени назначается ближайший слот → SCHEDULED
-        with contextlib.suppress(PostError):
+        # Время уже выбрано согласованием (автослот в approve) → APPROVED → SCHEDULED.
+        # Сбой перехода не скрываем: попадёт в лог и в detail аудита.
+        auto_schedule_error: str | None = None
+        try:
             await service.auto_schedule_after_approval(post_id)
+        except PostError as exc:
+            auto_schedule_error = str(exc)
+            logger.warning(
+                "автослот: пост %s одобрен, но не запланирован: %s", post_id, exc, exc_info=True
+            )
         post = await service.get(post_id)
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -179,7 +188,11 @@ async def approve_post(
         user_id=owner.id,
         entity="post",
         entity_id=str(post_id),
-        detail={"approval_id": str(approval.id)},
+        detail={
+            "approval_id": str(approval.id),
+            "scheduled_at": post.scheduled_at.isoformat() if post.scheduled_at else None,
+            "auto_schedule_error": auto_schedule_error,
+        },
     )
     await session.commit()
     await session.refresh(post)
@@ -259,9 +272,7 @@ async def rework_post(
     версия vN+1, публикация возвращается в IN_REVIEW и уведомляет ревьюеров."""
     service = PostService(session)
     try:
-        post, _, _meta = await RevisionReworkService(session, orchestrator).rework(
-            post_id, actor
-        )
+        post, _, _meta = await RevisionReworkService(session, orchestrator).rework(post_id, actor)
     except (PostNotFound, PostStateError, ApprovalPermissionError, PublishBlocked) as exc:
         raise _http_error(exc) from exc
     except AdapterError as exc:
@@ -276,9 +287,7 @@ async def rework_post(
     response_model=list[PostRevisionOut],
     summary="История доработок",
 )
-async def list_revisions(
-    post_id: uuid.UUID, session: AsyncSession = Depends(get_session)
-) -> list:
+async def list_revisions(post_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> list:
     service = PostService(session)
     try:
         await service.get(post_id)

@@ -65,7 +65,7 @@ Publishing Engine (Этап 9) непосредственно перед отп�
 | GET | `/api/v1/posts/{id}` | публикация + текущая версия + approval |
 | PUT | `/api/v1/posts/{id}` | новая версия, approval сбрасывается |
 | POST | `/api/v1/posts/{id}/submit` | DRAFT → IN_REVIEW |
-| POST | `/api/v1/posts/{id}/approve` | OWNER: IN_REVIEW → APPROVED |
+| POST | `/api/v1/posts/{id}/approve` | OWNER: IN_REVIEW → APPROVED → SCHEDULED (если есть время или включён автослот) |
 | POST | `/api/v1/posts/{id}/reject` | OWNER: IN_REVIEW → REJECTED |
 | POST | `/api/v1/posts/{id}/schedule` | задать/перенести время (сброс approval) |
 | POST | `/api/v1/posts/{id}/mark-scheduled` | APPROVED → SCHEDULED без смены данных |

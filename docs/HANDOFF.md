@@ -110,9 +110,9 @@ OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба 
   inline-кнопку с HTTP 400.
 - Для callback-кнопок бот ищет пользователя по `users.telegram_user_id`; без привязки — «Пользователь
   не найден».
-- `gevent.monkey.patch_all()` в `app/workers/celery_app.py` применяется только процессам Celery
-  (runner содержит `celery`): в uvicorn/тестах он вешал sync-зависимости FastAPI (threadpool) — как
-  следствие, `POST /posts/{id}/rework` никогда не отвечал.
+- Worker работает на prefork pool без gevent (monkey-patch ломал asyncio/asyncpg: «соединения
+  прилипают к чужому event loop»); каждая задача — свой event loop + `dispose_engine()` после неё
+  (`app/workers/tasks.py:run_async`). Зависимость `gevent` из `pyproject.toml` убрана.
 - LLM-провайдер настраивается в БД (Настройки → Модели; `POST /api/v1/models`, provider `custom`
   с `base_url`). Настроены DeepSeek (`https://api.deepseek.com/v1`, модель `deepseek-flash` для всех
   пяти назначений: `text`, `fact_check`, `primary`, `classification`, `research`); `embeddings`
@@ -131,6 +131,18 @@ OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба 
   правка (`PUT /posts/{id}`) и/или AI (`POST /posts/{id}/rework`) → `submit` → IN_REVIEW,
   запрос закрывается как `addressed`. Детали — `docs/11-REVISION-WORKFLOW.md`, тесты —
   `tests/test_revision_flow.py`.
+
+## Карточка согласования с фото (Telegram)
+
+- Одно фото — одно сообщение: `sendPhoto` с `caption` (текст карточки) и inline-кнопками
+  «Одобрить / Отклонить / На доработку / Открыть Dashboard». 2–3 фото — `sendMediaGroup`
+  с подписью + кнопки отдельным сообщением «👇». Фото нет, права не `owned/clear` или сбой
+  отправки — текстовая карточка (пост не теряется).
+- Caption ограничен 1024 знаками: длинный текст снимается до простого текста (без HTML) и
+  режется с пометкой «текст сокращён — полный текст в Dashboard».
+- После нажатия кнопки текстовая карточка правится `editMessageText`, фото-карточка —
+  `editMessageCaption` (у фото-сообщения нет text).
+- Бот-контейнер монтирует `./data` как `:ro` и знает `MEDIA_ROOT=/app/data/media`.
 
 ## Автослот при одобрении
 

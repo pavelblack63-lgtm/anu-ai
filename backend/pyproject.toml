@@ -38,7 +38,6 @@ worker = [
     "celery[redis]>=5.4",
     "redis>=5.0",
     "celery-redbeat>=2.2",  # модуль redbeat.RedBeatScheduler
-    "gevent>=24.0",  # для gevent pool в Celery worker
     "greenlet>=3.0",  # для greenlet context в asyncpg
 ]
 # Локальная разработка без root/Docker: встраиваемый PostgreSQL 18 + pgvector
@@ -80,6 +79,3 @@ ignore = [
     "ASYNC240",
 ]
 
-[tool.ruff.lint.per-file-ignores]
-# celery_app: gevent monkey-patch выполняется до импорта celery (порядок важен)
-"app/workers/celery_app.py" = ["E402"]

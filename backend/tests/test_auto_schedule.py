@@ -73,6 +73,46 @@ async def test_approve_assigns_auto_slot_and_schedules(db_session) -> None:
     assert allowed is True
 
 
+async def test_schedule_does_not_change_approved_time(db_session) -> None:
+    """Инвариант approval: время, зафиксированное при одобрении, не меняется."""
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    service = PostService(db_session)
+
+    post, _ = await service.create(channel_id=channel.id, title="Инвариант", content="Текст")
+    await service.submit(post.id)
+    await service.approve(post.id, owner)
+    approval = await service.active_approval(post.id)
+    assert approval is not None
+    fixed_time = approval.scheduled_at
+    assert fixed_time == post.scheduled_at
+
+    await service.auto_schedule_after_approval(post.id)
+    assert post.status == "SCHEDULED"
+    assert approval.scheduled_at == fixed_time
+    assert post.scheduled_at == fixed_time
+
+
+async def test_legacy_approved_without_time_stays_approved(db_session) -> None:
+    """Пост без времени (старые данные/автослот выключен) остаётся APPROVED."""
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    service = PostService(db_session)
+
+    post, _ = await service.create(channel_id=channel.id, title="Без времени", content="Текст")
+    await service.submit(post.id)
+    approval = await service.approve(post.id, owner)
+    # эмулируем старое согласование, выданное без времени
+    post.scheduled_at = None
+    approval.scheduled_at = None
+    await db_session.flush()
+
+    result = await service.auto_schedule_after_approval(post.id)
+    assert result.status == "APPROVED"
+    assert approval.scheduled_at is None
+    assert post.scheduled_at is None
+
+
 async def test_second_approved_post_gets_next_free_slot(db_session) -> None:
     channel = await _channel(db_session)
     owner = await _owner(db_session)
