@@ -7,7 +7,7 @@ import json
 import httpx
 import pytest
 
-from app.adapters.errors import AdapterResponseError, AdapterUnavailable
+from app.adapters.errors import AdapterResponseError, AdapterUnavailable, AdapterUncertain
 from app.adapters.telegram.http_bot import HttpTelegramBot
 
 TOKEN = "123456:SECRET-TOKEN"
@@ -135,3 +135,26 @@ async def test_send_media_group_and_edit_caption(tmp_path) -> None:
     assert payload["caption"] == "Итог"
     assert payload["parse_mode"] == "HTML"
     await client.aclose()
+
+
+@pytest.mark.parametrize("method", ["sendMessage", "sendPhoto", "sendMediaGroup"])
+@pytest.mark.parametrize("failure", ["timeout", "bad_json", "http_500"])
+async def test_uncertain_delivery_is_never_classified_as_retryable(method, failure, tmp_path):
+    async def handler(request):
+        if failure == "timeout":
+            raise httpx.ReadTimeout("no response", request=request)
+        if failure == "bad_json":
+            return httpx.Response(200, content=b"not-json")
+        return httpx.Response(503)
+
+    photo = tmp_path / "photo.jpg"
+    photo.write_bytes(b"jpeg")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        bot = HttpTelegramBot(TOKEN, client=client)
+        with pytest.raises(AdapterUncertain):
+            if method == "sendMessage":
+                await bot.send_message(555, "test")
+            elif method == "sendPhoto":
+                await bot.send_photo(555, photo)
+            else:
+                await bot.send_media_group(555, [photo, photo])

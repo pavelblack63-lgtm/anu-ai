@@ -130,6 +130,7 @@ async def _engine_cleanup() -> AsyncIterator[None]:
             PublishJob,
             ResearchClaim,
             ResearchSource,
+            RevokedAccessToken,
             Role,
             Rubric,
             TelegramApprovalMessage,
@@ -140,6 +141,7 @@ async def _engine_cleanup() -> AsyncIterator[None]:
         async with db_session.get_session_factory()() as s:
             for model in (
                 AppSetting,
+                RevokedAccessToken,
                 ResearchClaim,
                 ResearchSource,
                 PublishJob,
@@ -173,16 +175,6 @@ async def _engine_cleanup() -> AsyncIterator[None]:
             await s.commit()
 
     await dispose_engine()
-
-
-@pytest.fixture(autouse=True)
-def _isolate_token_revocation(monkeypatch):
-    """Denylist отозванных jti — в памяти процесса, без реального Redis."""
-    from app.core import token_revocation
-
-    store = token_revocation.TokenRevocationStore("")
-    monkeypatch.setattr(token_revocation, "get_token_revocation", lambda: store)
-    yield store
 
 
 @pytest.fixture

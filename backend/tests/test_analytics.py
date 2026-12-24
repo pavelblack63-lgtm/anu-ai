@@ -218,6 +218,8 @@ async def test_health_detailed_empty(api_client) -> None:
     assert components["database"]["status"] == "ok"
     assert components["database"]["latency_ms"] >= 0
     assert components["hermes"]["status"] in {"configured", "disabled"}
-    assert body["jobs"] == {"needs_review": 0, "sending": 0}
+    assert body["jobs"] == {
+        "needs_review": 0, "sending": 0, "outbox_needs_review": 0, "outbox_failed": 0,
+    }
     assert body["attention"] is False
     assert "jwt_secret" not in str(body).lower()

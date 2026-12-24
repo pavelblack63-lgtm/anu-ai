@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 import app.api.routes.telegram_bot as telegram_routes
-from app.adapters.errors import AdapterResponseError
+from app.adapters.errors import AdapterResponseError, AdapterUncertain
 from app.api.deps import get_telegram_bot_adapter
 from app.core.config import Settings, get_settings
 from app.core.security import create_access_token
@@ -716,6 +716,11 @@ async def test_api_notify_and_webhook_approve(db_session, api_client, bot_overri
     assert body["status"] == "pending"
     assert "callback_token" not in body
 
+    duplicate = await api_client.post(f"/api/v1/telegram/notify/{post.id}", headers=headers)
+    assert duplicate.status_code == 201
+    assert duplicate.json()["id"] == body["id"]
+    assert len(bot_overrides.sent) == 1
+
     callback_token = _token_from_bot(bot_overrides)
 
     # Неверный секрет
@@ -799,3 +804,20 @@ async def test_api_notify_without_bot_returns_503(db_session, api_client) -> Non
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 503
+
+
+async def test_album_buttons_failure_is_uncertain_no_resend(db_session, tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.domain.models import PostVersion
+
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    versions = PostVersion(media_ids=["test-id"])
+    photo = tmp_path / "image.jpg"
+    monkeypatch.setattr(service, "_resolve_media_paths", AsyncMock(return_value=[photo, photo]))
+    monkeypatch.setattr(bot, "send_message", AsyncMock(side_effect=AdapterResponseError("400")))
+    with pytest.raises(AdapterUncertain, match="Альбом отправлен"):
+        await service._send_card(555, versions, "test", {})
+    assert len(bot.albums) == 1
+    assert bot.send_message.await_count == 1
