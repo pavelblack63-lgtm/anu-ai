@@ -68,7 +68,7 @@ def _validate_bot_token(token: str) -> str:
     return token
 
 
-def _normalize_channel(value: str) -> str:
+def normalize_publish_target(value: str) -> str:
     """@username, числовой id (-100…) или ссылка t.me."""
     value = value.strip()
     for prefix in ("https://t.me/", "http://t.me/", "t.me/"):
@@ -78,9 +78,9 @@ def _normalize_channel(value: str) -> str:
     if value.startswith("@"):
         if len(value) < 5:
             raise AppSettingsError("Канал: @username короче 4 символов")
-        return value
-    if value.lstrip("-").isdigit():
-        return value
+        return value.lower()
+    if value.removeprefix("-").isascii() and value.removeprefix("-").isdigit():
+        return str(int(value))
     raise AppSettingsError("Канал: укажите @username или числовой id (например -1001234567890)")
 
 
@@ -321,6 +321,11 @@ class AppSettingsService:
             source=source,
         )
 
+    async def publishing_target(self) -> str | None:
+        """Канонический адресат, без чтения или расшифровки токена."""
+        channel = await self.get_value(KEY_PUB_CHANNEL) or get_settings().telegram_publish_channel
+        return normalize_publish_target(channel) if channel else None
+
     async def publishing(self) -> PublishingSettings:
         """Публикация в канал: БД → .env, поле за полем."""
         settings = get_settings()
@@ -375,7 +380,9 @@ class AppSettingsService:
             await self.set_value(KEY_PUB_TOKEN, _validate_bot_token(value) if value else None)
         if channel is not None:
             value = channel.strip()
-            await self.set_value(KEY_PUB_CHANNEL, _normalize_channel(value) if value else None)
+            await self.set_value(
+                KEY_PUB_CHANNEL, normalize_publish_target(value) if value else None
+            )
 
     async def clear(self, keys: list[str]) -> None:
         for key in keys:

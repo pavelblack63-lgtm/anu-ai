@@ -183,6 +183,76 @@ async def test_channel_change_reflected_in_next_publication(
     assert publisher_override.calls[1]["channel"] == DB_CHANNEL_2
 
 
+async def test_change_target_after_approval_blocks_send_until_reapproved(
+    db_session, api_client, forced_env, publisher_override
+) -> None:
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    settings_service = AppSettingsService(db_session)
+    await settings_service.save_publishing(token=DB_TOKEN, channel=DB_CHANNEL)
+    post = await _approved_post(db_session, channel.id, owner)
+    posts = PostService(db_session)
+    approval = await posts.active_approval(post.id)
+    assert approval is not None and approval.telegram_target == DB_CHANNEL
+    await db_session.commit()
+
+    await settings_service.save_publishing(channel=DB_CHANNEL_2)
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {_owner_token(owner)}"}
+    check = await api_client.get(f"/api/v1/posts/{post.id}/publish-check", headers=headers)
+    assert check.status_code == 200 and check.json()["allowed"] is False
+    resp = await api_client.post(f"/api/v1/publishing/posts/{post.id}", headers=headers)
+    assert resp.status_code == 409, resp.text
+    assert publisher_override.calls == []
+    job = await db_session.scalar(select(PublishJob).where(PublishJob.post_id == post.id))
+    assert job is None
+
+    # Повторное согласование новой версии уже фиксирует новый адресат.
+    await posts.update_content(post.id, content="Повторно согласованный текст")
+    await posts.submit(post.id)
+    await posts.approve(post.id, owner)
+    await db_session.commit()
+    resp = await api_client.post(f"/api/v1/publishing/posts/{post.id}", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["telegram_target"] == DB_CHANNEL_2
+    assert publisher_override.calls[0]["channel"] == DB_CHANNEL_2
+
+
+async def test_legacy_approval_without_target_cannot_send(
+    db_session, api_client, forced_env, publisher_override
+) -> None:
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    await AppSettingsService(db_session).save_publishing(token=DB_TOKEN, channel=DB_CHANNEL)
+    post = await _approved_post(db_session, channel.id, owner)
+    approval = await PostService(db_session).active_approval(post.id)
+    assert approval is not None
+    approval.telegram_target = None
+    await db_session.commit()
+
+    headers = {"Authorization": f"Bearer {_owner_token(owner)}"}
+    resp = await api_client.post(f"/api/v1/publishing/posts/{post.id}", headers=headers)
+    assert resp.status_code == 409, resp.text
+    assert publisher_override.calls == []
+
+
+async def test_same_target_different_spelling_can_send(
+    db_session, api_client, forced_env, publisher_override
+) -> None:
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    settings_service = AppSettingsService(db_session)
+    await settings_service.save_publishing(token=DB_TOKEN, channel="https://t.me/DB_CHANNEL")
+    post = await _approved_post(db_session, channel.id, owner)
+    await settings_service.save_publishing(channel=DB_CHANNEL)
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {_owner_token(owner)}"}
+    resp = await api_client.post(f"/api/v1/publishing/posts/{post.id}", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["telegram_target"] == DB_CHANNEL
+    assert publisher_override.calls[0]["channel"] == DB_CHANNEL
+
+
 async def test_missing_channel_blocks_sending(
     db_session, api_client, monkeypatch, tmp_path
 ) -> None:

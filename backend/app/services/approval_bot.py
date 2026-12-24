@@ -35,6 +35,7 @@ from app.adapters.errors import (
 from app.adapters.telegram.base import TelegramBot
 from app.domain.media_rights import can_use_in_publication
 from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
+from app.services.app_settings import AppSettingsError, AppSettingsService
 from app.services.auth import get_user_roles, write_audit
 from app.services.posts import PostError, PostNotFound, PostService, PostStateError
 
@@ -121,8 +122,12 @@ class ApprovalBotService:
         if expected_version_id is not None and version.id != expected_version_id:
             raise PostStateError("Версия публикации изменилась")
 
+        try:
+            telegram_target = await AppSettingsService(self.session).publishing_target()
+        except AppSettingsError:
+            telegram_target = None
         token = secrets.token_urlsafe(32)
-        text = self._notification_text(post, version, dashboard_url)
+        text = self._notification_text(post, version, dashboard_url, telegram_target)
         keyboard = self._keyboard(token, dashboard_url, allow_approve=allow_approve)
 
         message = await self._send_card(chat_id, version, text, keyboard)
@@ -132,6 +137,7 @@ class ApprovalBotService:
         row = TelegramApprovalMessage(
             post_id=post.id,
             post_version_id=version.id,
+            telegram_target=telegram_target,
             chat_id=chat_id,
             message_id=message_id,
             callback_token=token,
@@ -318,11 +324,24 @@ class ApprovalBotService:
             return {"handled": False, "reason": "stale_version"}
 
         if action == "approve":
+            if notification.telegram_target is None:
+                notification.status = "expired"
+                await self.session.flush()
+                await self._answer(callback_id, "Адресат не зафиксирован")
+                await self._edit_result(
+                    notification,
+                    "⚠️ Адресат не зафиксирован — настройте канал, создайте новую версию "
+                    "в Dashboard и отправьте на согласование заново",
+                )
+                return {"handled": False, "reason": "missing_target"}
             before_post = await posts.get(notification.post_id)
             auto_time_assigned = before_post.scheduled_at is None
             try:
                 await posts.approve(
-                    notification.post_id, user, expected_version_id=notification.post_version_id
+                    notification.post_id,
+                    user,
+                    expected_version_id=notification.post_version_id,
+                    expected_telegram_target=notification.telegram_target,
                 )
             except PostError as exc:
                 notification.status = "expired"
@@ -337,7 +356,10 @@ class ApprovalBotService:
                 user_id=user.id,
                 entity="post",
                 entity_id=str(notification.post_id),
-                detail={"notification_id": str(notification.id)},
+                detail={
+                    "notification_id": str(notification.id),
+                    "telegram_target": notification.telegram_target,
+                },
             )
             approved_post = await posts.get(notification.post_id)
             if auto_time_assigned and approved_post.scheduled_at is not None:
@@ -613,7 +635,10 @@ class ApprovalBotService:
             return str(exc)
         return None
 
-    def _notification_text(self, post: Post, version: PostVersion, dashboard_url: str) -> str:
+    def _notification_text(
+        self, post: Post, version: PostVersion, dashboard_url: str,
+        telegram_target: str | None = None,
+    ) -> str:
         content = _escape((version.content or "").strip())
         if len(content) > MAX_CONTENT:
             content = content[:MAX_CONTENT] + "…"
@@ -624,6 +649,7 @@ class ApprovalBotService:
             "📝 <b>Публикация на согласование</b>",
             f"<b>{_escape(post.title or 'Без заголовка')}</b>",
             f"Версия: v{version.version_number}",
+            f"Адресат: {_escape(telegram_target or 'не настроен')}",
             f"Время: {scheduled}",
         ]
         if post.revision_round:

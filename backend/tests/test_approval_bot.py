@@ -117,6 +117,11 @@ class FakeBot:
         return None
 
 
+@pytest.fixture(autouse=True)
+def configured_publish_target(monkeypatch):
+    monkeypatch.setattr(get_settings(), "telegram_publish_channel", "@test")
+
+
 async def _channel(session) -> Channel:
     channel = Channel(telegram_id=1224099327, title="MANU", channel_type="public_channel")
     session.add(channel)
@@ -185,6 +190,8 @@ async def test_notify_sends_keyboard_and_persists(db_session) -> None:
     assert notification.message_id == 501
     assert len(notification.callback_token) >= 32
     assert "Капсула" in bot.sent[0]["text"]
+    assert "Адресат: @test" in bot.sent[0]["text"]
+    assert notification.telegram_target == "@test"
     keyboard = bot.sent[0]["reply_markup"]["inline_keyboard"]
     assert keyboard[0][0]["callback_data"].startswith("approve:")
     assert keyboard[1][1]["url"] == "http://localhost:5173"
@@ -432,6 +439,50 @@ async def test_notify_requires_in_review(db_session) -> None:
 # =====================================================================
 # Сервис: callback
 # =====================================================================
+
+
+async def test_callback_does_not_confirm_changed_target(db_session, monkeypatch) -> None:
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    assert notification.telegram_target == "@test"
+    monkeypatch.setattr(get_settings(), "telegram_publish_channel", "@changed")
+
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=555), owner_telegram_id=555
+    )
+    assert not result["handled"]
+    assert notification.status == "expired"
+    assert post.status == "IN_REVIEW"
+    assert await PostService(db_session).active_approval(post.id) is None
+    assert "Адресат Telegram изменился" in bot.edits[-1]["text"]
+
+
+async def test_callback_rejects_legacy_card_without_target(db_session) -> None:
+    channel = await _channel(db_session)
+    await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    bot = FakeBot()
+    service = ApprovalBotService(db_session, bot)
+    notification = await service.notify_post(
+        post.id, chat_id=555, dashboard_url="http://localhost:5173"
+    )
+    notification.telegram_target = None
+    await db_session.flush()
+
+    result = await service.handle_update(
+        _callback(notification.callback_token, from_id=555), owner_telegram_id=555
+    )
+    assert not result["handled"]
+    assert result["reason"] == "missing_target"
+    assert notification.status == "expired"
+    assert post.status == "IN_REVIEW"
+    assert await PostService(db_session).active_approval(post.id) is None
 
 
 async def test_callback_approve_by_owner(db_session) -> None:
@@ -746,6 +797,7 @@ def bot_overrides(monkeypatch):
         telegram_owner_user_id=555,
         telegram_dashboard_url="http://localhost:5173",
         telegram_webhook_url="https://example.test/api/v1/telegram/webhook",
+        telegram_publish_channel="@test",
     )
     monkeypatch.setattr(telegram_routes, "get_settings", lambda: forced)
     # Настройки теперь разрешаются через app_settings (БД → .env)

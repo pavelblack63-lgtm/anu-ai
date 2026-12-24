@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.domain.models import Approval, Channel, Post, PostRevision, PostVersion, User
+from app.services.app_settings import AppSettingsError, AppSettingsService, normalize_publish_target
 from app.services.auth import get_user_roles
 
 logger = logging.getLogger(__name__)
@@ -465,13 +466,28 @@ class PostService:
         return list(rows.scalars().all())
 
     async def approve(
-        self, post_id: uuid.UUID, actor: User, *, expected_version_id: uuid.UUID | None = None
+        self,
+        post_id: uuid.UUID,
+        actor: User,
+        *,
+        expected_version_id: uuid.UUID | None = None,
+        expected_telegram_target: str | None = None,
     ) -> Approval:
         await self._assert_owner(actor)
         post = await self.get_for_update(post_id)
         if post.status != IN_REVIEW:
             raise PostStateError(f"Согласовать можно только IN_REVIEW, а не {post.status}")
         version = await self._review_version(post_id, expected_version_id)
+
+        try:
+            telegram_target = await AppSettingsService(self.session).publishing_target()
+        except AppSettingsError as exc:
+            raise PostStateError(str(exc)) from exc
+
+        if expected_telegram_target is not None and telegram_target != expected_telegram_target:
+            raise PostStateError(
+                "Адресат Telegram изменился — создайте новую версию в Dashboard и согласуйте заново"
+            )
 
         await self._invalidate(post_id, "Создано новое согласование")
         # Автослот: пост без времени получает ближайший слот сетки ещё до
@@ -484,6 +500,7 @@ class PostService:
             approved_by_id=actor.id,
             content_hash=version.content_hash,
             channel_id=post.channel_id,
+            telegram_target=telegram_target,
             scheduled_at=_utc(post.scheduled_at),
             status="active",
         )
@@ -529,7 +546,7 @@ class PostService:
         Время не меняется: иначе approval был бы аннулирован.
         """
         post = await self.get_for_update(post_id)
-        approval = await self.assert_publishable(post_id)
+        approval = await self.assert_publishable(post_id, require_target=False)
         if post.scheduled_at is None:
             raise PostStateError("Не задано время публикации")
         if post.status != APPROVED:
@@ -611,7 +628,10 @@ class PostService:
 
     # --- Проверка перед публикацией (используется Этапом 9) -------------
 
-    async def assert_publishable(self, post_id: uuid.UUID) -> Approval:
+    async def assert_publishable(
+        self, post_id: uuid.UUID, *, telegram_target: str | None = None,
+        require_target: bool = True,
+    ) -> Approval:
         """Проверяет все условия публикации. Бросает PublishBlocked."""
         post = await self.get(post_id)
         if post.status not in PUBLISHABLE_STATUSES:
@@ -642,6 +662,20 @@ class PostService:
             raise PublishBlocked("Канал изменился после согласования")
         if _utc(approval.scheduled_at) != _utc(post.scheduled_at):
             raise PublishBlocked("Время публикации изменилось после согласования")
+
+        if require_target:
+            try:
+                current_target = (
+                    normalize_publish_target(telegram_target)
+                    if telegram_target is not None
+                    else await AppSettingsService(self.session).publishing_target()
+                )
+            except AppSettingsError as exc:
+                raise PublishBlocked(str(exc)) from exc
+            if not approval.telegram_target:
+                raise PublishBlocked("Адресат не зафиксирован при согласовании — согласуйте заново")
+            if current_target != approval.telegram_target:
+                raise PublishBlocked("Адресат Telegram изменился — согласуйте заново")
 
         return approval
 

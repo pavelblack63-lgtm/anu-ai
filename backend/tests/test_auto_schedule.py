@@ -42,6 +42,12 @@ def test_next_slot_utc_picks_nearest_and_respects_lead_and_busy() -> None:
     assert slot3 == datetime(2026, 12, 21, 7, 0, tzinfo=UTC)  # 10:00 МСК 21-го
 
 
+@pytest.fixture(autouse=True)
+def configured_publish_target(monkeypatch):
+    # Согласование тестового адресата; без токена и реальной отправки.
+    monkeypatch.setattr(get_settings(), "telegram_publish_channel", "@test")
+
+
 async def _channel(session) -> Channel:
     channel = Channel(telegram_id=1224099333, title="MANU-AUTO", channel_type="public_channel")
     session.add(channel)

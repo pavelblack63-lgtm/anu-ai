@@ -28,6 +28,12 @@ from app.services.posts import (
 )
 
 
+@pytest.fixture(autouse=True)
+def configured_publish_target(monkeypatch):
+    # Согласование тестового адресата; без токена и реальной отправки.
+    monkeypatch.setattr(get_settings(), "telegram_publish_channel", "@test")
+
+
 async def _channel(session) -> Channel:
     channel = Channel(telegram_id=1224099327, title="MANU", channel_type="public_channel")
     session.add(channel)

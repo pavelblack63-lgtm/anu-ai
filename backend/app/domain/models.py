@@ -768,6 +768,8 @@ class Approval(Base):
     channel_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
     )
+    # Фактический адресат Telegram; NULL означает, что старый адресат неизвестен.
+    telegram_target: Mapped[str | None] = mapped_column(Text)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # active | invalidated
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
@@ -803,6 +805,8 @@ class TelegramApprovalMessage(Base, TimestampMixin):
     post_version_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("post_versions.id", ondelete="CASCADE"), nullable=False
     )
+    # Адресат показан на карточке; NULL у прежних или ненастроенных карточек.
+    telegram_target: Mapped[str | None] = mapped_column(Text)
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     message_id: Mapped[int | None] = mapped_column(BigInteger)
     callback_token: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -916,6 +920,8 @@ class PublishJob(Base, TimestampMixin):
     channel_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
     )
+    # Фактический адресат Telegram; NULL означает, что старый адресат неизвестен.
+    telegram_target: Mapped[str | None] = mapped_column(Text)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(
         String(64), nullable=False, unique=True, index=True

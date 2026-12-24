@@ -463,6 +463,11 @@ export function PostsPage() {
                         <Badge variant={statusVariant(post.status)}>
                           {post.status}
                         </Badge>
+                        {post.approval?.status === "active" ? (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Адресат: {post.approval.telegram_target ?? "не зафиксирован; согласуйте заново"}
+                          </p>
+                        ) : null}
                         {post.status === "REVISION" && post.revision_comment ? (
                           <p className="mt-1 max-w-[16rem] text-xs text-amber-700 dark:text-amber-400">
                             ↩️ {post.revision_comment}

@@ -230,6 +230,7 @@ export interface PublishJob {
   post_id: string;
   approval_id: string | null;
   channel_id: string;
+  telegram_target: string | null;
   content_hash: string;
   status: string;
   attempt: number;
@@ -351,6 +352,7 @@ export interface Approval {
   approved_at: string;
   content_hash: string;
   channel_id: string;
+  telegram_target: string | null;
   scheduled_at: string | null;
   status: string;
   invalidated_reason: string | null;

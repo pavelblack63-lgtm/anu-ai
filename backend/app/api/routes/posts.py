@@ -192,6 +192,7 @@ async def approve_post(
         entity_id=str(post_id),
         detail={
             "approval_id": str(approval.id),
+            "telegram_target": approval.telegram_target,
             "scheduled_at": post.scheduled_at.isoformat() if post.scheduled_at else None,
             "auto_time_assigned": auto_time_assigned,
             "auto_schedule_error": auto_schedule_error,

@@ -119,13 +119,17 @@ class PublishingService:
                     "ручная сверка (слепой повтор запрещён)"
                 )
 
-        approval = await posts.assert_publishable(post_id)
+        approval = await posts.assert_publishable(post_id, telegram_target=self.channel_target)
+        telegram_target = approval.telegram_target
+        assert telegram_target is not None  # Проверен; не читаем настройку повторно.
         media_paths = await self._resolve_media(version.media_ids)
 
         job = existing_job
         if job is not None:
             # failed → повтор по той же задаче (не создаём вторую)
             job.status = "sending"
+            job.approval_id = approval.id
+            job.telegram_target = telegram_target
             job.attempt += 1
             job.error = None
             job.started_at = datetime.now(UTC)
@@ -135,6 +139,7 @@ class PublishingService:
                 post_id=post.id,
                 approval_id=approval.id,
                 channel_id=post.channel_id,
+                telegram_target=telegram_target,
                 content_hash=version.content_hash,
                 idempotency_key=str(uuid.uuid4()),
                 status="sending",
@@ -156,7 +161,7 @@ class PublishingService:
 
         try:
             result = await self.publisher.publish_post(
-                channel=self.channel_target,
+                channel=telegram_target,
                 text=version.content or "",
                 entities=version.telegram_entities,
                 media_paths=media_paths,

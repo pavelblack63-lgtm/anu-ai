@@ -102,7 +102,10 @@ async def publish_post(
             user_id=owner.id,
             entity="post",
             entity_id=str(post_id),
-            detail={"job_id": str(exc.job.id), "error": str(exc)},
+            detail={
+                "job_id": str(exc.job.id), "error": str(exc),
+                "telegram_target": exc.job.telegram_target,
+            },
         )
         await session.commit()
         raise _map_error(exc) from exc
@@ -117,6 +120,7 @@ async def publish_post(
         detail={
             "job_id": str(job.id),
             "message_id": job.telegram_message_id,
+            "telegram_target": job.telegram_target,
             "attempt": job.attempt,
         },
     )
@@ -179,7 +183,10 @@ async def resolve_job(
         user_id=owner.id,
         entity="publish_job",
         entity_id=str(job_id),
-        detail={"post_id": str(job.post_id), "note": payload.note},
+        detail={
+            "post_id": str(job.post_id), "note": payload.note,
+            "telegram_target": job.telegram_target,
+        },
     )
     await session.commit()
     return PublishJobOut.model_validate(job)

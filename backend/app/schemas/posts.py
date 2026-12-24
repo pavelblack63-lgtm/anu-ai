@@ -35,6 +35,7 @@ class ApprovalOut(BaseModel):
     approved_at: datetime
     content_hash: str
     channel_id: uuid.UUID
+    telegram_target: str | None = None
     scheduled_at: datetime | None
     status: str
     invalidated_reason: str | None
