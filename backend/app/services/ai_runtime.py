@@ -7,6 +7,7 @@ Hermes по `HERMES_ENABLED`.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,8 @@ from app.adapters.llm.openai_compatible import OpenAICompatibleAdapter
 from app.adapters.llm.recording import RecordingLLMAdapter
 from app.agents.orchestrator import Orchestrator
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 def prompts_dir() -> Path:
@@ -106,8 +109,42 @@ def make_orchestrator(*, hermes: HttpHermesAdapter | None, llm: LLMAdapter | Non
     )
 
 
+async def close_ai_adapter(adapter: LLMAdapter | HttpHermesAdapter | None) -> None:
+    """Закрыть одноразовый клиент, не маскируя результат операции ошибкой cleanup."""
+    close = getattr(adapter, "aclose", None)
+    if close is None:
+        return
+    try:
+        await close()
+    except Exception as exc:
+        logger.debug("Не удалось закрыть AI-адаптер: %s", type(exc).__name__)
+
+
+async def close_owned_orchestrator(orchestrator: Orchestrator | None) -> None:
+    """Только для одноразового оркестратора build_orchestrator, не для общего API."""
+    try:
+        await close_ai_adapter(getattr(orchestrator, "llm", None))
+    finally:
+        await close_ai_adapter(getattr(orchestrator, "hermes", None))
+
+
 async def build_orchestrator(session: AsyncSession) -> Orchestrator:
-    """Оркестратор по текущим настройкам БД/.env (для бота и сервисов)."""
-    llm = await resolve_llm_adapter(session, build_env_llm_adapter())
-    hermes = build_hermes_adapter()
-    return make_orchestrator(hermes=hermes, llm=llm)
+    """Одноразовый оркестратор; вызывающий обязан вызвать close_owned_orchestrator."""
+    env_llm = build_env_llm_adapter()
+    llm = None
+    hermes = None
+    try:
+        llm = await resolve_llm_adapter(session, env_llm)
+        if env_llm is not llm:
+            await close_ai_adapter(env_llm)
+        env_llm = None
+        if get_settings().hermes_enabled:
+            hermes = build_hermes_adapter()
+        return make_orchestrator(hermes=hermes, llm=llm)
+    except BaseException:
+        # В т.ч. отмена задачи или ошибка сборки до передачи владения вызывающему.
+        await close_ai_adapter(env_llm)
+        if llm is not env_llm:
+            await close_ai_adapter(llm)
+        await close_ai_adapter(hermes)
+        raise

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import httpx
@@ -76,12 +77,23 @@ class OpenAICompatibleAdapter:
         except httpx.TimeoutException as exc:
             raise AdapterTimeout(f"LLM не ответил за {self.timeout}s") from exc
         except httpx.HTTPError as exc:
-            raise AdapterUnavailable(f"LLM недоступен: {exc}") from exc
+            raise AdapterUnavailable(f"LLM недоступен: {type(exc).__name__}") from exc
 
     @staticmethod
     def _error(response: httpx.Response, action: str) -> AdapterResponseError:
         # Не логируем тело целиком: там могут быть фрагменты промпта.
         return AdapterResponseError(f"{action}: HTTP {response.status_code} от провайдера")
+
+    @staticmethod
+    def _json_object(response: httpx.Response, action: str) -> dict[str, Any]:
+        try:
+            data = response.json()
+        except ValueError as exc:
+            # Тело провайдера может содержать промпт или ключ: не включаем в ошибку.
+            raise AdapterResponseError(f"{action}: провайдер вернул не-JSON") from exc
+        if not isinstance(data, dict):
+            raise AdapterResponseError(f"{action}: ожидался JSON-объект")
+        return data
 
     async def health_check(self) -> bool:
         try:
@@ -90,7 +102,7 @@ class OpenAICompatibleAdapter:
             return False
         except AdapterTimeout:
             return False
-        return response.status_code < 500
+        return response.is_success
 
     async def chat(
         self,
@@ -120,13 +132,14 @@ class OpenAICompatibleAdapter:
         if response.status_code != 200:
             raise self._error(response, "chat/completions")
 
-        data = response.json()
+        data = self._json_object(response, "chat/completions")
         try:
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise AdapterResponseError("chat/completions: неожиданная структура ответа") from exc
         if not isinstance(content, str) or not content.strip():
-            finish = data["choices"][0].get("finish_reason")
+            finish = choice.get("finish_reason")
             if finish == "length":
                 raise AdapterResponseError(
                     "chat/completions: ответ обрезан по max_tokens (finish_reason=length); "
@@ -134,7 +147,15 @@ class OpenAICompatibleAdapter:
                 )
             raise AdapterResponseError("chat/completions: пустой ответ модели")
 
-        usage_raw = data.get("usage") or {}
+        usage_raw = data.get("usage")
+        if usage_raw is None:
+            usage_raw = {}
+        if not isinstance(usage_raw, dict):
+            raise AdapterResponseError("chat/completions: неверная структура usage")
+        for field in ("prompt_tokens", "completion_tokens"):
+            value = usage_raw.get(field)
+            if value is not None and (type(value) is not int or value < 0):
+                raise AdapterResponseError("chat/completions: неверный счётчик токенов")
         return LLMChatResult(
             content=content,
             model=str(data.get("model") or chosen_model),
@@ -165,16 +186,28 @@ class OpenAICompatibleAdapter:
         if response.status_code != 200:
             raise self._error(response, "embeddings")
 
-        data = response.json()
-        try:
-            ordered = sorted(data["data"], key=lambda item: item["index"])
-            vectors = [item["embedding"] for item in ordered]
-        except (KeyError, TypeError) as exc:
-            raise AdapterResponseError("embeddings: неожиданная структура ответа") from exc
-
-        if len(vectors) != len(texts):
+        data = self._json_object(response, "embeddings")
+        items = data.get("data")
+        if not isinstance(items, list):
+            raise AdapterResponseError("embeddings: неожиданная структура ответа")
+        if len(items) != len(texts):
             raise AdapterResponseError("embeddings: число векторов не совпадает с числом текстов")
-        for vector in vectors:
+        vectors_by_index: dict[int, list[float]] = {}
+        for item in items:
+            if not isinstance(item, dict):
+                raise AdapterResponseError("embeddings: неожиданная структура ответа")
+            index, vector = item.get("index"), item.get("embedding")
+            if type(index) is not int or not 0 <= index < len(texts) or index in vectors_by_index:
+                raise AdapterResponseError("embeddings: неверный или повторный индекс")
             if not isinstance(vector, list) or not vector:
                 raise AdapterResponseError("embeddings: пустой или неверный вектор")
-        return vectors
+            try:
+                valid = all(
+                    type(value) in {int, float} and math.isfinite(value) for value in vector
+                )
+            except OverflowError:
+                valid = False
+            if not valid:
+                raise AdapterResponseError("embeddings: неверные значения вектора")
+            vectors_by_index[index] = vector
+        return [vectors_by_index[index] for index in range(len(texts))]
