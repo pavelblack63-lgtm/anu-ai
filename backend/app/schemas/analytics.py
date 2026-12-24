@@ -24,6 +24,9 @@ class DailyPublish(BaseModel):
 class JobBrief(BaseModel):
     id: uuid.UUID
     post_id: uuid.UUID
+    post_title: str | None = None
+    telegram_target: str | None = None
+    started_at: datetime | None = None
     status: str
     error: str | None
     created_at: datetime

@@ -113,6 +113,8 @@ async def test_analytics_overview_real_data(db_session, api_client) -> None:
                 idempotency_key=str(uuid.uuid4()),
                 status="needs_review",
                 error="timeout",
+                telegram_target="@approved_test",
+                started_at=now - timedelta(seconds=31),
                 finished_at=now,
             ),
         ]
@@ -183,6 +185,10 @@ async def test_analytics_overview_real_data(db_session, api_client) -> None:
     assert body["publishing"]["success_rate_percent"] == 50.0
     assert body["publishing"]["needs_review"] == 1
     assert len(body["publishing"]["needs_review_jobs"]) == 1
+    review_job = body["publishing"]["needs_review_jobs"][0]
+    assert review_job["post_title"] == "P4"
+    assert review_job["telegram_target"] == "@approved_test"
+    assert review_job["started_at"] is not None
     assert body["publishing"]["avg_approval_to_publish_seconds"] == 60.0
     assert body["publishing"]["last_published_at"] is not None
 

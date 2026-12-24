@@ -109,8 +109,15 @@ async def _publish_due_posts() -> dict[str, Any]:
         "due": 0, "published": [], "needs_review": [], "failed": {}, "skipped": [],
     }
 
-    storage = build_media_storage()
     factory = get_session_factory()
+    # Сверка не требует токена, сети или настроенного канала и работает даже
+    # если из-за сбоя больше нет ни одного SCHEDULED поста.
+    async with factory() as session:
+        recovered = await PublishingService(session, None, None, None).recover_stale(now=now)
+        report["needs_review"].extend(
+            {"post_id": str(job.post_id), "job": job.status} for job in recovered
+        )
+
     async with factory() as session:
         resolved = await AppSettingsService(session).publishing()
         stmt = (
@@ -131,6 +138,7 @@ async def _publish_due_posts() -> dict[str, Any]:
         logger.warning("publish_due_posts: публикация не настроена, due=%d", len(post_ids))
         return report
 
+    storage = build_media_storage()
     publisher = HttpTelegramPublisher(resolved.token)
     try:
         for post_id in post_ids:

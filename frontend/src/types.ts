@@ -252,6 +252,9 @@ export interface DailyPublish {
 export interface JobBrief {
   id: string;
   post_id: string;
+  post_title: string | null;
+  telegram_target: string | null;
+  started_at: string | null;
   status: string;
   error: string | null;
   created_at: string;

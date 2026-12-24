@@ -102,17 +102,14 @@ async def overview(session: AsyncSession = Depends(get_session)) -> AnalyticsOve
 
     needs_review = jobs_by_status.get("needs_review", 0)
     needs_review_jobs = (
-        (
-            await session.execute(
-                select(PublishJob)
-                .where(PublishJob.status == "needs_review")
-                .order_by(PublishJob.created_at.desc())
-                .limit(5)
-            )
+        await session.execute(
+            select(PublishJob, Post.title)
+            .join(Post, Post.id == PublishJob.post_id)
+            .where(PublishJob.status == "needs_review")
+            .order_by(PublishJob.created_at.desc())
+            .limit(5)
         )
-        .scalars()
-        .all()
-    )
+    ).all()
 
     cutoff = now - timedelta(days=6)
     recent_jobs = (
@@ -187,11 +184,14 @@ async def overview(session: AsyncSession = Depends(get_session)) -> AnalyticsOve
                 JobBrief(
                     id=job.id,
                     post_id=job.post_id,
+                    post_title=post_title,
+                    telegram_target=job.telegram_target,
+                    started_at=job.started_at,
                     status=job.status,
                     error=job.error,
                     created_at=job.created_at,
                 )
-                for job in needs_review_jobs
+                for job, post_title in needs_review_jobs
             ],
         ),
         approvals=ApprovalMetrics(
