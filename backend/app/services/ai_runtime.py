@@ -129,3 +129,18 @@ async def build_orchestrator(session: AsyncSession) -> Orchestrator:
     llm = await resolve_llm_adapter(session, build_env_llm_adapter())
     hermes = build_hermes_adapter()
     return make_orchestrator(hermes=hermes, llm=llm)
+
+
+async def build_image_generation_provider(session: AsyncSession):
+    """Провайдер генерации изображений из настроек БД → `.env` (None — не настроен)."""
+    from app.adapters.media.anymodel import AnymodelImageAdapter
+    from app.services.app_settings import AppSettingsService
+
+    settings = await AppSettingsService(session).image_generation()
+    if not settings.configured:
+        return None
+    return AnymodelImageAdapter(
+        settings.base_url or "",
+        settings.api_key or "",
+        settings.model or "",
+    )

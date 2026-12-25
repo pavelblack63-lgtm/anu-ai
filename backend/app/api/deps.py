@@ -17,7 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.hermes.http_adapter import HttpHermesAdapter
 from app.adapters.llm.base import LLMAdapter
 from app.adapters.llm.openai_compatible import OpenAICompatibleAdapter
-from app.adapters.media.anymodel import AnymodelImageAdapter
 from app.adapters.media.base import ImageGenerationProvider, ImageSearchProvider
 from app.adapters.media.pexels import PexelsImageSearchAdapter
 from app.adapters.storage.local import LocalStorageAdapter
@@ -109,16 +108,9 @@ async def get_image_generation_provider(
     session: AsyncSession = Depends(get_session),
 ) -> ImageGenerationProvider | None:
     """Провайдер генерации изображений: настройки из БД → `.env`."""
-    from app.services.app_settings import AppSettingsService
+    from app.services.ai_runtime import build_image_generation_provider
 
-    settings = await AppSettingsService(session).image_generation()
-    if not settings.configured:
-        return None
-    return AnymodelImageAdapter(
-        settings.base_url or "",
-        settings.api_key or "",
-        settings.model or "",
-    )
+    return await build_image_generation_provider(session)
 
 
 # Адаптеры кешируются по токену: смена токена в UI даёт новый клиент,

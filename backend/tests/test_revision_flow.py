@@ -7,16 +7,18 @@ REVISION --правка/AI rework--> новая версия --> submit --> IN_R
 from __future__ import annotations
 
 import json
+import uuid
 
 import pytest
 from sqlalchemy import select
 
 from app.adapters.errors import AdapterResponseError, AIUnavailable
+from app.adapters.media.base import GeneratedImage
 from app.agents.orchestrator import AIResult
 from app.api.deps import get_orchestrator
 from app.core.config import get_settings
 from app.core.security import create_access_token
-from app.domain.models import AuditLog, Channel, PostRevision, User
+from app.domain.models import AuditLog, Channel, MediaAsset, PostRevision, User
 from app.main import app
 from app.services.approval_bot import ApprovalBotService
 from app.services.auth import create_owner, create_user
@@ -117,6 +119,29 @@ def _token(user: User) -> str:
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+class FakeImageProvider:
+    """Дублёр генератора изображений: отдаёт фиктивный PNG и помнит промпт."""
+
+    provider_name = "fake-gen"
+
+    def __init__(self) -> None:
+        self.prompts: list[tuple[str, int, int]] = []
+
+    async def generate(self, prompt: str, *, width: int = 1024, height: int = 1024):
+        self.prompts.append((prompt, width, height))
+        return GeneratedImage(
+            provider="fake-gen",
+            image_bytes=b"\x89PNG\r\n\x1a\n-reworked",
+            mime_type="image/png",
+            prompt=prompt,
+            width=width,
+            height=height,
+        )
+
+    async def aclose(self) -> None:
+        return None
 
 
 # =====================================================================
@@ -668,3 +693,122 @@ async def test_revision_api_validates_status(db_session, api_client) -> None:
         "/api/v1/posts/00000000-0000-0000-0000-000000000000/revisions", headers=headers
     )
     assert resp.status_code == 404
+
+
+# =====================================================================
+# Доработка фото по комментарию ревьюера
+# =====================================================================
+
+
+async def test_rework_replaces_photo_when_comment_asks(db_session, tmp_path, monkeypatch) -> None:
+    """Комментарий про фото («без человека») → новое фото, а не только текст."""
+    from app.services import revisions
+
+    provider = FakeImageProvider()
+
+    async def fake_build(session):
+        return provider
+
+    monkeypatch.setattr(revisions, "build_image_generation_provider", fake_build)
+    monkeypatch.setattr(get_settings(), "media_root", str(tmp_path))
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    service = PostService(db_session)
+    await service.request_revision(post.id, owner, "убрать фото с человеком и добавить фото без")
+    await db_session.flush()
+
+    runner = FakeRunner(
+        {
+            "title": "Капсула",
+            "content": "Текст \n\nпокороче",
+            "media_action": "replace",
+            "image_prompt": "Пальто на вешалке у окна, без людей, мягкий дневной свет",
+        }
+    )
+    result_post, version, _meta = await RevisionReworkService(db_session, runner).rework(post.id)
+    await db_session.flush()
+
+    assert result_post.status == "IN_REVIEW"
+    assert version.version_number == 2
+    assert len(version.media_ids) == 1
+    assert provider.prompts == [
+        ("Пальто на вешалке у окна, без людей, мягкий дневной свет", 1024, 1536)
+    ]
+    # В payload модели ушли комментарий и текущие промпты фото, а не только текст
+    payload = runner.calls[0]["payload"]
+    assert "фото с человеком" in payload["feedback"]
+    assert "image_prompt" in payload["expected_output"]
+    assert payload["has_media"] is False
+    asset = await db_session.get(MediaAsset, uuid.UUID(version.media_ids[0]))
+    assert asset is not None and asset.rights_status == "owned"
+    assert asset.source_type == "generated"
+    assert asset.prompt.startswith("Пальто на вешалке")
+
+
+async def test_rework_removes_photo_when_comment_asks(db_session) -> None:
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    service = PostService(db_session)
+    asset = MediaAsset(
+        channel_id=channel.id,
+        identity="generated:test-photo",
+        kind="generated_image",
+        source_type="generated",
+        provider="fake-gen",
+        status="copied",
+        local_path="aa/aa.png",
+        rights_status="owned",
+    )
+    db_session.add(asset)
+    await db_session.flush()
+    await service.update_content(post.id, media_ids=[str(asset.id)])
+    await service.submit(post.id)
+    await service.request_revision(post.id, owner, "убери фото совсем")
+    await db_session.flush()
+
+    runner = FakeRunner(
+        {"title": "Капсула", "content": "Текст", "media_action": "remove", "image_prompt": None}
+    )
+    result_post, version, meta = await RevisionReworkService(db_session, runner).rework(post.id)
+    await db_session.flush()
+
+    assert result_post.status == "IN_REVIEW"
+    assert version.media_ids == []
+    assert meta["media_action"] == "remove"
+
+
+async def test_rework_photo_request_without_provider_keeps_revision(
+    db_session, monkeypatch
+) -> None:
+    """Фото просят, а генератор не настроен → не «аддессим» молча, пост остаётся REVISION."""
+    from app.services import revisions
+
+    async def no_provider(session):
+        return None
+
+    monkeypatch.setattr(revisions, "build_image_generation_provider", no_provider)
+
+    channel = await _channel(db_session)
+    owner = await _owner(db_session)
+    post = await _post_in_review(db_session, channel.id)
+    service = PostService(db_session)
+    await service.request_revision(post.id, owner, "добавь фото без человека")
+    await db_session.flush()
+
+    runner = FakeRunner(
+        {
+            "title": "Капсула",
+            "content": "Текст",
+            "media_action": "replace",
+            "image_prompt": "Пальто на вешалке, без людей",
+        }
+    )
+    with pytest.raises(AIUnavailable):
+        await RevisionReworkService(db_session, runner).rework(post.id)
+    await db_session.refresh(post)
+    assert post.status == "REVISION"
+    assert len(await service.list_versions(post.id)) == 1
+    assert (await service.open_revision(post.id)) is not None

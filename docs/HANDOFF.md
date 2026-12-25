@@ -139,6 +139,10 @@ OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба 
   `app/services/auto_rework.py` → `RevisionReworkService.rework` (LLM из настроек БД/.env,
   оркестратор собирает `app/services/ai_runtime.py`). Пост возвращается в IN_REVIEW
   версией vN+1, запрос закрывается как `addressed`, карточки уходят через outbox.
+- Замечания про фото: модель возвращает `media_action` (keep/replace/remove) и
+  `image_prompt`; при replace сервис генерирует новое фото (1024×1536, права `owned`)
+  и прикрепляет к новой версии, при remove — `media_ids=[]`. Нет провайдера генерации /
+  ошибка генерации → пост остаётся REVISION, ошибка показывается человеку.
 - Если AI недоступен — пост остаётся в REVISION, бот пишет причину и просит
   отредактировать вручную (ошибка не глотается). Флаг `AUTO_REWORK_ENABLED`.
 
