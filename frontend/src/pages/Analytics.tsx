@@ -95,7 +95,9 @@ export function AnalyticsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Аналитика"
-        description="Внутренние метрики MANU: публикации, согласования, медиа и состояние систем. Охваты Telegram недоступны."
+        description={data.channel_title
+          ? `Публикации и согласования канала «${data.channel_title}». Охваты Telegram недоступны.`
+          : "Основной канал не найден. Проверьте его ID и импорт архива."}
         actions={
           <Button
             variant="outline"
@@ -227,7 +229,7 @@ export function AnalyticsPage() {
           <div>
             <CardTitle>Состояние систем</CardTitle>
             <CardDescription>
-              Расширенный health: БД, Hermes, бот, публикатор, LLM, диск.
+              Мониторинг всех сервисов и очередей MANU AI по всем каналам.
             </CardDescription>
           </div>
           <Button

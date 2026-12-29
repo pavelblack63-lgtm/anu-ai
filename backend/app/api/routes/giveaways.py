@@ -21,6 +21,7 @@ from app.domain.models import Giveaway, GiveawayEntry, Post, User
 from app.schemas.giveaways import GenerateRequest, LaunchRequest
 from app.services.giveaway_ideas import generate_week, week_start
 from app.services.giveaways import draw, launch, participant_bot
+from app.services.primary_channel import is_primary_channel
 
 router = APIRouter(prefix="/giveaways", tags=["giveaways"], dependencies=[Depends(require_owner)])
 
@@ -44,6 +45,8 @@ async def get_participant_bot(
 
 @router.get("")
 async def overview(channel_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> dict:
+    if not await is_primary_channel(session, channel_id):
+        raise HTTPException(404, "Розыгрыши доступны только для основного канала")
     announcement = aliased(Post)
     result = aliased(Post)
     count = (

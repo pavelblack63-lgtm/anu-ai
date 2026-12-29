@@ -401,3 +401,50 @@ async def test_real_orchestrator_uses_giveaway_schema(db_session, campaign):
     assert '"minItems": 3' in user["content"]
     assert llm.chat.call_args.kwargs["response_format"] == "json"
     assert batch.source == "llm" and batch.variants == TEMPLATES
+
+
+async def test_secondary_channel_cannot_generate_or_run_schedule(
+    db_session, api_client, campaign, monkeypatch
+):
+    _, owner, _ = campaign
+    other = Channel(telegram_id=-1001271965874, title="Работа")
+    db_session.add(other)
+    await db_session.commit()
+    query = {"channel_id": str(other.id)}
+    url = "/api/v1/giveaways"
+    resp = await api_client.get(url, params=query, headers=headers(owner))
+    assert resp.status_code == 404
+    resp = await api_client.post(
+        url + "/generate", json={**query, "source": "templates"}, headers=headers(owner)
+    )
+    assert resp.status_code == 404
+    build_runner = AsyncMock()
+    monkeypatch.setattr("app.services.ai_runtime.build_orchestrator", build_runner)
+    monkeypatch.setattr(get_settings(), "giveaway_weekly_channel_id", other.id)
+    assert (await _weekly_giveaways())["status"] == "invalid_channel"
+    build_runner.assert_not_awaited()
+    assert not await db_session.scalar(select(Giveaway.id))
+
+
+async def test_old_channel_giveaway_frozen_after_channel_change(db_session, campaign, monkeypatch):
+    _, owner, bot = campaign
+    batch = await prepared(db_session, campaign)
+    posts = PostService(db_session)
+    bot.reset_mock()
+    monkeypatch.setattr(get_settings(), "telegram_channel_id", 999999999)
+    with pytest.raises(PublishBlocked, match="основного канала"):
+        await posts.approve(batch.announcement_id, owner)
+    with pytest.raises(ValueError, match="не найден"):
+        await launch(db_session, bot, batch.id, owner.id, form())
+    post = await db_session.get(Post, batch.announcement_id)
+    post.status = "PUBLISHED"
+    await db_session.commit()
+    reply, link = await enter(db_session, bot, batch.id, 1000)
+    assert "не открыт" in reply and link is None
+    assert not await db_session.scalar(select(GiveawayEntry.id))
+    batch.closes_at = datetime.now(UTC) - timedelta(minutes=5)
+    await db_session.commit()
+    with pytest.raises(ValueError, match="не найден"):
+        await draw(db_session, bot, batch.id, owner.id)
+    bot.get_chat_member.assert_not_called()
+    assert not batch.result_id

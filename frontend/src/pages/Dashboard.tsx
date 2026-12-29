@@ -93,7 +93,9 @@ export function DashboardPage() {
     <div className="space-y-6">
       <PageHeader
         title="Dashboard"
-        description="Реальное состояние канала, импорта, анализа и медиатеки. Данные без выдумок — только из базы."
+        description={data.channel
+          ? `Статистика основного канала ${data.channel.username ? "@" + data.channel.username : data.channel.title}`
+          : "Основной канал не найден"}
         actions={
           <>
             <Button asChild variant="outline" size="sm">
@@ -114,7 +116,7 @@ export function DashboardPage() {
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label="Сообщений в базе"
+          label="Сообщений в архиве"
           value={formatNumber(data.messages.total)}
           hint={`С текстом: ${formatNumber(data.messages.with_text)}`}
           icon={<MessageSquareText className="h-5 w-5" />}
@@ -146,7 +148,7 @@ export function DashboardPage() {
           <CardHeader>
             <CardTitle>Канал и импорт</CardTitle>
             <CardDescription>
-              Источник истины — `result.json` и журнал импорта.
+              Последняя загрузка архива основного канала.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -162,8 +164,8 @@ export function DashboardPage() {
               </div>
             ) : (
               <EmptyState
-                title="Архив ещё не импортирован"
-                description="Откройте «Историю канала» и выполните импорт result.json."
+                title="Основной канал не найден"
+                description="Проверьте ID основного канала и импортируйте его архив в разделе «История канала»."
                 action={
                   <Button asChild size="sm">
                     <Link to="/history">Перейти к импорту</Link>
@@ -267,7 +269,7 @@ export function DashboardPage() {
               <CardDescription>
                 {report.data
                   ? `${report.data.classification_method} · покрытие ${report.data.classified_percent}%`
-                  : "Выполните классификацию на странице анализа"}
+                  : "По сообщениям основного канала"}
               </CardDescription>
             </div>
             <Button asChild variant="ghost" size="sm">
@@ -277,7 +279,11 @@ export function DashboardPage() {
             </Button>
           </CardHeader>
           <CardContent>
-            {rubricEntries.length === 0 ? (
+            {report.isError ? (
+              <ErrorState message={report.error.message} onRetry={() => report.refetch()} />
+            ) : report.isLoading ? <LoadingState /> : !channelId ? (
+              <EmptyState title="Рубрики появятся после импорта основного канала" />
+            ) : rubricEntries.length === 0 ? (
               <EmptyState
                 title="Нет классифицированных сообщений"
                 description="Запустите эвристическую или LLM-классификацию в разделе «Анализ канала»."

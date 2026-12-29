@@ -11,9 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.errors import AdapterResponseError
 from app.agents.orchestrator import AITaskRunner
-from app.domain.models import Channel, Giveaway
+from app.domain.models import Giveaway
 from app.schemas.giveaways import Proposals
 from app.services.auth import write_audit
+from app.services.primary_channel import primary_channel
 
 MSK = ZoneInfo("Europe/Moscow")
 
@@ -63,9 +64,9 @@ async def generate_week(
     actor_id: uuid.UUID | None = None,
 ) -> Giveaway:
     """Резервируем неделю до вызова AI. При любой ошибке транзакция откатится."""
-    channel = await session.get(Channel, channel_id)
-    if channel is None:
-        raise ValueError("Канал не найден")
+    channel = await primary_channel(session)
+    if channel is None or channel.id != channel_id:
+        raise ValueError("Розыгрыши доступны только для основного канала")
     week = week_start()
     new_id = await session.scalar(
         insert(Giveaway)

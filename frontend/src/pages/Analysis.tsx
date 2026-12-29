@@ -26,12 +26,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { usePrimaryChannel } from "@/hooks/usePrimaryChannel";
 import { apiRequest } from "@/lib/api";
 import { formatDate, formatNumber } from "@/lib/utils";
 import type {
   AnalysisReport,
   BrandVoiceProfile,
-  Channel,
   Rubric,
   Segment,
 } from "@/types";
@@ -42,12 +42,8 @@ export function AnalysisPage() {
     null,
   );
 
-  const channels = useQuery({
-    queryKey: ["channels"],
-    queryFn: () => apiRequest<Channel[]>("/channels"),
-    staleTime: 30_000,
-  });
-  const channelId = channels.data?.[0]?.id;
+  const primary = usePrimaryChannel();
+  const channelId = primary.data?.id;
 
   const report = useQuery({
     queryKey: ["analysis-report", channelId],
@@ -195,10 +191,12 @@ export function AnalysisPage() {
         </div>
       ) : null}
 
-      {!channelId ? (
+      {primary.isError ? (
+        <ErrorState message={primary.error.message} onRetry={() => primary.refetch()} />
+      ) : primary.isLoading ? <LoadingState /> : !channelId ? (
         <EmptyState
-          title="Нет импортированного канала"
-          description="Сначала импортируйте архив в разделе «История канала»."
+          title="Основной канал не найден"
+          description="Проверьте ID основного канала и импортируйте его архив в разделе «История канала»."
         />
       ) : report.isLoading ? (
         <LoadingState />

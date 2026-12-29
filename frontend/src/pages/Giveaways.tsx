@@ -7,10 +7,10 @@ import { EmptyState, ErrorState, LoadingState, PageHeader } from "@/components/s
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input, Select, Textarea } from "@/components/ui/input";
+import { Input, Textarea } from "@/components/ui/input";
+import { usePrimaryChannel } from "@/hooks/usePrimaryChannel";
 import { apiRequest } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
-import type { Channel } from "@/types";
 
 interface Variant {
   audience: string;
@@ -290,29 +290,31 @@ function ChannelGiveaways({ channelId, ownerId }: { channelId: string; ownerId: 
 
 export function GiveawaysPage() {
   const user = useAuthStore((state) => state.user);
-  const [channelId, setChannelId] = useState("");
   const owner = user?.roles.includes("OWNER");
-  const channels = useQuery({
-    queryKey: ["channels"], queryFn: () => apiRequest<Channel[]>("/channels"), enabled: owner === true,
-  });
-  const selected = channelId || channels.data?.[0]?.id;
+  const primary = usePrimaryChannel(owner === true);
   if (!user || !owner) return <EmptyState title="Войдите как владелец канала" />;
+  const channel = primary.data;
   return (
     <div className="space-y-5">
       <PageHeader
         title="Розыгрыши"
         description="Выберите приз, согласуйте анонс и подведите итоги среди подписчиков."
-        actions={channels.data?.length ? (
-          <Select aria-label="Канал" className="max-w-64" value={selected}
-            onChange={(e) => setChannelId(e.target.value)}>
-            {channels.data.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-          </Select>
-        ) : null}
+        actions={channel && (
+          <Badge variant="secondary">
+            {channel.username ? `@${channel.username}` : channel.title}
+          </Badge>
+        )}
       />
-      {channels.isError ? <ErrorState message={channels.error.message} /> :
-        channels.isLoading ? <LoadingState /> : selected ?
-          <ChannelGiveaways key={selected} channelId={selected} ownerId={user.id} /> :
-          <EmptyState title="Сначала добавьте канал" />}
+      {primary.isError ? (
+        <ErrorState message={primary.error.message} onRetry={() => primary.refetch()} />
+      ) : primary.isLoading ? <LoadingState /> : channel ? (
+        <ChannelGiveaways key={channel.id} channelId={channel.id} ownerId={user.id} />
+      ) : (
+        <EmptyState
+          title="Основной канал не найден"
+          description="Проверьте ID основного канала и импортируйте его архив в разделе «История канала»."
+        />
+      )}
     </div>
   );
 }

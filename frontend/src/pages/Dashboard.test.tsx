@@ -7,10 +7,21 @@ import type { DashboardSummary } from "@/types";
 
 import { DashboardPage } from "./Dashboard";
 
-function renderDashboard(status: DashboardSummary["status"]) {
+function renderDashboard(
+  status: DashboardSummary["status"],
+  channel: DashboardSummary["channel"] = null,
+) {
   const client = new QueryClient();
+  client.setQueryData(["channels"], [{ id: "archive", title: "Работа" }]);
+  client.setQueryData(["analysis-report", "archive"], {
+    rubric_distribution: { "Чужая рубрика": 1 },
+  });
+  client.setQueryData(["analysis-report", "main"], {
+    rubric_distribution: { "Гардероб": 1 },
+    classification_method: "manual", classified_percent: 100,
+  });
   client.setQueryData<DashboardSummary>(["dashboard-summary"], {
-    channel: null,
+    channel,
     status,
     messages: { total: 0, with_text: 0, by_type: {} },
     import_stats: { batches: 0, last_status: null, last_total: null, last_imported: null, last_finished_at: null },
@@ -28,8 +39,26 @@ function renderDashboard(status: DashboardSummary["status"]) {
   );
 }
 
-describe("Dashboard: состояние LLM", () => {
+describe("Dashboard", () => {
   const base = { database: "ok", hermes_enabled: true, auth_required: true };
+
+  it("открывает рубрики по ID из сводки, даже если другой канал добавлен первым", () => {
+    const html = renderDashboard({ ...base, llm_configured: false }, {
+      id: "main", title: "MANU", username: "manustylist", telegram_id: -1001224099327,
+    });
+    expect(html).toContain("Статистика основного канала @manustylist");
+    expect(html).toContain("Гардероб");
+    expect(html).not.toContain("Чужая рубрика");
+    expect(html).not.toContain("Работа");
+  });
+
+  it("при отсутствии основного канала предлагает импорт", () => {
+    const html = renderDashboard({ ...base, llm_configured: false });
+    expect(html).toContain("Основной канал не найден");
+    expect(html).toContain("Перейти к импорту");
+    expect(html).not.toContain("Чужая рубрика");
+    expect(html).not.toContain("Работа");
+  });
 
   it("показывает модель из БД, не обещая, что соединение работает", () => {
     const html = renderDashboard({

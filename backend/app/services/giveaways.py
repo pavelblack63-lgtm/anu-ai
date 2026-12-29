@@ -18,6 +18,7 @@ from app.services.app_settings import AppSettingsService
 from app.services.auth import write_audit
 from app.services.giveaway_ideas import MSK
 from app.services.posts import PUBLISHED, PostService, PublishBlocked
+from app.services.primary_channel import is_primary_channel
 
 
 async def participant_bot(session: AsyncSession) -> HttpTelegramBot:
@@ -103,6 +104,8 @@ async def validate_giveaway(session: AsyncSession, post: Post, version: PostVers
     )
     if g is None or g.channel_id != post.channel_id:
         raise PublishBlocked("Розыгрыш не соответствует публикации")
+    if not await is_primary_channel(session, g.channel_id):
+        raise PublishBlocked("Розыгрыши доступны только для основного канала")
     result = g.result_id == post.id
     meta = _snapshot(g, result=result)
     if version.giveaway != meta or meta["rules"] not in version.content:
@@ -117,7 +120,7 @@ async def validate_giveaway(session: AsyncSession, post: Post, version: PostVers
 
 async def _lock(session: AsyncSession, giveaway_id: uuid.UUID) -> Giveaway:
     row = await session.get(Giveaway, giveaway_id, with_for_update=True, populate_existing=True)
-    if row is None:
+    if row is None or not await is_primary_channel(session, row.channel_id):
         raise ValueError("Розыгрыш не найден")
     return row
 
@@ -210,6 +213,7 @@ async def enter(
     g = await session.get(Giveaway, giveaway_id)
     if (
         not g
+        or not await is_primary_channel(session, g.channel_id)
         or not g.announcement_id
         or (await session.get(Post, g.announcement_id)).status != PUBLISHED
     ):

@@ -24,7 +24,10 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-  client.setQueryData(["channels"], [{ id: "channel", title: "MANU" }]);
+  client.setQueryData(["channels"], [{ id: "old", title: "Работа" }]);
+  client.setQueryData(["channels", "primary"], {
+    id: "channel", title: "MANU", username: "manustylist",
+  });
   useAuthStore.setState({ user: { id: "owner", roles: ["OWNER"] } as User });
 });
 
@@ -86,6 +89,27 @@ describe("Розыгрыши MANU", () => {
     expect(request).not.toHaveBeenCalled();
     await act(async () => button("Подтвердить итоги").click());
     expect(request).toHaveBeenCalledWith("/giveaways/batch/draw", { method: "POST" });
+  });
+
+  it("показывает только основной канал и передаёт его ID при генерации", async () => {
+    const request = vi.spyOn(api, "apiRequest").mockImplementation(() => new Promise(() => {}));
+    renderRound({ week_of: "2029-12-31" });
+    expect(container.textContent).toContain("@manustylist");
+    expect(container.textContent).not.toContain("Работа");
+    expect(container.querySelector("select")).toBeNull();
+    await act(async () => button("Взять шаблоны MANU").click());
+    expect(request).toHaveBeenCalledWith("/giveaways/generate", {
+      method: "POST", body: { channel_id: "channel", source: "templates" },
+    });
+  });
+
+  it("не выбирает первый канал, если основной отсутствует", () => {
+    const request = vi.spyOn(api, "apiRequest");
+    client.setQueryData(["channels", "primary"], null);
+    renderRound({});
+    expect(container.textContent).toContain("Основной канал не найден");
+    expect(button("На согласование")).toBeUndefined();
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("скрывает панель от редактора", () => {

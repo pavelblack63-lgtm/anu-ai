@@ -38,7 +38,7 @@ COLUMN IF NOT EXISTS` на `manu_test`, иначе тесты падают с `c
 | Компонент | Состояние |
 | --- | --- |
 | Бот согласования `@manu_stylist_bot` | токен в `.env`, polling, `telegram_bot_configured: true` |
-| Бот-публикатор `@manu_editor_bot` | админ в `@manustylist` и «Работа», `can_post_messages: true` |
+| Бот-публикатор `@manu_editor_bot` | канал публикации `@manustylist`. 29.12.2026 владелец сообщил об удалении бота из «Работы» |
 | Публикация | `publishing_configured: true`, `PUBLISHING_ENABLED=true`, канал `@manustylist` |
 | Подпись автора | `channels.signature = '— Екатерина, @katproductolog'`, добавляется в версию поста |
 | LLM | **не настроен**: `llm_configured: false`, ключей нет, Hermes-мост :8642 не поднят |
@@ -49,6 +49,9 @@ OWNER (со-владелец), Telegram `598787844` (`@katproductolog`). Оба 
 с правом «Одобрить».
 
 Каналы в БД: `@manustylist` (`-1001224099327`) и приватный «Работа» (`-1001271965874`).
+В новой версии Dashboard, анализ, аналитика и розыгрыши используют основной канал
+по `TELEGRAM_CHANNEL_ID`. Записи «Работы» сохраняются в истории. Подробнее в
+[описании аналитики](10-ANALYTICS-OPS.md).
 Сегменты: `B2C_STYLE`, `B2B_FASHION`, `GENERAL_FASHION`.
 
 ## Посты и публикации

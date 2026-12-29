@@ -14,21 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
-from app.domain.models import (
-    Approval,
-    AudienceSegment,
-    BrandVoiceProfile,
-    Channel,
-    ContentIdea,
-    ImportedMessage,
-    KnowledgeChunk,
-    KnowledgeDocument,
-    MediaAsset,
-    MessageTheme,
-    Post,
-    PublishJob,
-    Rubric,
-)
+from app.domain.models import Approval, Post, PublishJob
 from app.schemas.analytics import (
     AnalyticsOverviewOut,
     ApprovalMetrics,
@@ -39,6 +25,8 @@ from app.schemas.analytics import (
     PublishingMetrics,
     StatusCounts,
 )
+from app.services.channel_metrics import by_status, channel_summary
+from app.services.primary_channel import primary_channel
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -49,18 +37,6 @@ LIMITATIONS = [
 ]
 
 
-async def _count(session: AsyncSession, model, *where) -> int:  # type: ignore[no-untyped-def]
-    stmt = select(func.count()).select_from(model)
-    for condition in where:
-        stmt = stmt.where(condition)
-    return int((await session.execute(stmt)).scalar_one())
-
-
-async def _by_status(session: AsyncSession, model) -> dict[str, int]:  # type: ignore[no-untyped-def]
-    rows = (await session.execute(select(model.status, func.count()).group_by(model.status))).all()
-    return {str(status): int(count) for status, count in rows}
-
-
 @router.get(
     "/overview",
     response_model=AnalyticsOverviewOut,
@@ -69,18 +45,20 @@ async def _by_status(session: AsyncSession, model) -> dict[str, int]:  # type: i
 async def overview(session: AsyncSession = Depends(get_session)) -> AnalyticsOverviewOut:
     now = datetime.now(UTC)
 
-    posts_total = await _count(session, Post)
-    posts_by_status = await _by_status(session, Post)
-
-    jobs_total = await _count(session, PublishJob)
-    jobs_by_status = await _by_status(session, PublishJob)
+    channel = await primary_channel(session)
+    channel_id = channel.id if channel else None
+    metrics = await channel_summary(session, channel_id)
+    posts_by_status = await by_status(session, Post, channel_id)
+    jobs_by_status = await by_status(session, PublishJob, channel_id)
+    approvals_by_status = await by_status(session, Approval, channel_id)
+    job_scope = PublishJob.channel_id == channel_id
     published = jobs_by_status.get("published", 0)
     failed = jobs_by_status.get("failed", 0)
     finished = published + failed
     success_rate = round(published / finished * 100, 2) if finished else None
 
     last_published_at = await session.scalar(
-        select(func.max(PublishJob.finished_at)).where(PublishJob.status == "published")
+        select(func.max(PublishJob.finished_at)).where(job_scope, PublishJob.status == "published")
     )
 
     latency_rows = (
@@ -88,6 +66,8 @@ async def overview(session: AsyncSession = Depends(get_session)) -> AnalyticsOve
             select(Approval.approved_at, PublishJob.finished_at)
             .join(PublishJob, PublishJob.approval_id == Approval.id)
             .where(
+                job_scope,
+                Approval.channel_id == channel_id,
                 PublishJob.status == "published",
                 PublishJob.finished_at.is_not(None),
             )
@@ -105,7 +85,7 @@ async def overview(session: AsyncSession = Depends(get_session)) -> AnalyticsOve
         (
             await session.execute(
                 select(PublishJob)
-                .where(PublishJob.status == "needs_review")
+                .where(job_scope, PublishJob.status == "needs_review")
                 .order_by(PublishJob.created_at.desc())
                 .limit(5)
             )
@@ -116,7 +96,11 @@ async def overview(session: AsyncSession = Depends(get_session)) -> AnalyticsOve
 
     cutoff = now - timedelta(days=6)
     recent_jobs = (
-        (await session.execute(select(PublishJob).where(PublishJob.finished_at >= cutoff)))
+        (
+            await session.execute(
+                select(PublishJob).where(job_scope, PublishJob.finished_at >= cutoff)
+            )
+        )
         .scalars()
         .all()
     )
@@ -141,42 +125,12 @@ async def overview(session: AsyncSession = Depends(get_session)) -> AnalyticsOve
         for day, values in daily_map.items()
     ]
 
-    approvals_by_status = await _by_status(session, Approval)
-
-    media_total = await _count(session, MediaAsset, MediaAsset.is_active.is_(True))
-    media_copied = await _count(session, MediaAsset, MediaAsset.local_path.is_not(None))
-    media_rows = (
-        await session.execute(
-            select(MediaAsset.rights_status, func.count())
-            .where(MediaAsset.is_active.is_(True))
-            .group_by(MediaAsset.rights_status)
-        )
-    ).all()
-    media_by_rights = {(status or "unset"): int(count) for status, count in media_rows}
-
-    ideas_total = await _count(session, ContentIdea)
-    ideas_by_status = await _by_status(session, ContentIdea)
-
-    channel = await session.scalar(select(Channel).order_by(Channel.created_at).limit(1))
-    messages_total = await _count(session, ImportedMessage)
-    messages_with_text = await _count(
-        session, ImportedMessage, func.trim(ImportedMessage.text) != ""
-    )
-    classified = await _count(session, MessageTheme)
-
-    # Запрашиваем счётчики для полноты (рубрики/сегменты/Brand Voice)
-    rubrics = await _count(session, Rubric)
-    segments = await _count(session, AudienceSegment)
-    brand_voice = (
-        await _count(session, BrandVoiceProfile, BrandVoiceProfile.is_active.is_(True)) > 0
-    )
-
     return AnalyticsOverviewOut(
         generated_at=now,
         channel_title=channel.title if channel else None,
-        posts=StatusCounts(total=posts_total, by_status=posts_by_status),
+        posts=StatusCounts(total=sum(posts_by_status.values()), by_status=posts_by_status),
         publishing=PublishingMetrics(
-            jobs=jobs_total,
+            jobs=sum(jobs_by_status.values()),
             by_status=jobs_by_status,
             success_rate_percent=success_rate,
             needs_review=needs_review,
@@ -198,23 +152,18 @@ async def overview(session: AsyncSession = Depends(get_session)) -> AnalyticsOve
             active=approvals_by_status.get("active", 0),
             invalidated=approvals_by_status.get("invalidated", 0),
         ),
-        media=MediaMetrics(
-            total=media_total,
-            copied=media_copied,
-            by_rights=media_by_rights,
-        ),
-        ideas=StatusCounts(total=ideas_total, by_status=ideas_by_status),
+        media=MediaMetrics(**metrics.media.model_dump()),
+        ideas=StatusCounts(**metrics.ideas.model_dump()),
         knowledge={
-            "documents": await _count(session, KnowledgeDocument),
-            "chunks": await _count(session, KnowledgeChunk),
-            "rubrics": rubrics,
-            "segments": segments,
-            "brand_voice": 1 if brand_voice else 0,
+            **metrics.knowledge.model_dump(),
+            "rubrics": metrics.analysis.rubrics,
+            "segments": metrics.analysis.segments,
+            "brand_voice": int(metrics.analysis.brand_voice),
         },
         channel=ChannelMetrics(
-            messages=messages_total,
-            with_text=messages_with_text,
-            classified=classified,
+            messages=metrics.messages.total,
+            with_text=metrics.messages.with_text,
+            classified=metrics.analysis.classified,
         ),
         limitations=LIMITATIONS,
     )

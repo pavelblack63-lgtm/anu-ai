@@ -12,6 +12,7 @@ from app.api.deps import require_owner
 from app.db.session import get_session
 from app.domain.models import Channel, ImportedMessage, User
 from app.schemas.telegram import ChannelOut, ChannelUpdate
+from app.services.primary_channel import primary_channel
 
 router = APIRouter(prefix="/channels", tags=["channels"])
 
@@ -21,6 +22,11 @@ async def list_channels(session: AsyncSession = Depends(get_session)) -> list[Ch
     """Все импортированные каналы."""
     result = await session.execute(select(Channel).order_by(Channel.created_at))
     return list(result.scalars().all())
+
+
+@router.get("/primary", response_model=ChannelOut | None, summary="Основной канал редакции")
+async def get_primary_channel(session: AsyncSession = Depends(get_session)) -> Channel | None:
+    return await primary_channel(session)
 
 
 @router.get("/{channel_id}", response_model=ChannelOut, summary="Канал")
