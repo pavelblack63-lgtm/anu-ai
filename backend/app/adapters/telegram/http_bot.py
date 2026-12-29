@@ -103,6 +103,12 @@ class HttpTelegramBot:
         data = await self._call("getChat", {"chat_id": chat_id})
         return data if isinstance(data, dict) else {}
 
+    async def get_chat_member(self, chat_id: int, user_id: int) -> dict[str, Any]:
+        result = await self._call("getChatMember", {"chat_id": chat_id, "user_id": user_id})
+        if not isinstance(result, dict):
+            raise AdapterResponseError("Telegram не вернул статус подписки")
+        return result
+
     async def get_updates(
         self,
         *,

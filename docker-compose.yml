@@ -187,6 +187,25 @@ services:
     networks:
       - manu_internal
 
+  # Публичный бот розыгрышей. Только личные сообщения и проверка подписки.
+  giveaway_bot:
+    profiles: ["giveaways"]
+    build:
+      context: ./backend
+      dockerfile: ../infra/docker/Dockerfile.backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.scripts.giveaway_bot"]
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
+    healthcheck:
+      disable: true
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - manu_internal
+
   # -------------------------------------------------------------------
   # MANU Telegram Approval Bot (§6.11)
   # Уведомления и согласование. Проверяет Telegram user ID владельца.

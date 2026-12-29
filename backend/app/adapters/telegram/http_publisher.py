@@ -58,17 +58,24 @@ class HttpTelegramPublisher:
         text: str,
         entities: list[dict[str, Any]] | None,
         media_paths: list[Path],
+        reply_markup: dict | None = None,
     ) -> PublishResult:
         if not media_paths:
-            return await self._send_message(channel, text, entities)
+            return await self._send_message(channel, text, entities, reply_markup)
         if len(media_paths) == 1:
-            return await self._send_photo(channel, text, entities, media_paths[0])
+            return await self._send_photo(channel, text, entities, media_paths[0], reply_markup)
+        if reply_markup:
+            raise AdapterResponseError("Альбом не поддерживает кнопку участия")
         return await self._send_album(channel, text, entities, media_paths)
 
     # --- Методы Bot API --------------------------------------------------
 
     async def _send_message(
-        self, channel: str | int, text: str, entities: list[dict[str, Any]] | None
+        self,
+        channel: str | int,
+        text: str,
+        entities: list[dict[str, Any]] | None,
+        reply_markup: dict | None,
     ) -> PublishResult:
         if not text.strip():
             raise AdapterResponseError("Пустой текст публикации")
@@ -79,6 +86,8 @@ class HttpTelegramPublisher:
             "text": text,
             "disable_web_page_preview": True,
         }
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
         if entities:
             payload["entities"] = entities
         data = await self._post("/sendMessage", json_body=payload)
@@ -90,12 +99,15 @@ class HttpTelegramPublisher:
         caption: str,
         entities: list[dict[str, Any]] | None,
         path: Path,
+        reply_markup: dict | None,
     ) -> PublishResult:
         if not path.is_file():
             raise AdapterResponseError("Файл медиа не найден")
         if len(caption) > MAX_CAPTION:
             raise AdapterResponseError(f"Подпись превышает {MAX_CAPTION} символов")
         data: dict[str, Any] = {"chat_id": str(channel)}
+        if reply_markup:
+            data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
         if caption:
             data["caption"] = caption
         if entities:

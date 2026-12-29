@@ -155,3 +155,56 @@ async def _publish_due_posts() -> dict[str, Any]:
         await publisher.aclose()
 
     return report
+
+
+@celery_app.task(name="app.workers.tasks.weekly_giveaways")
+def weekly_giveaways() -> dict[str, Any]:
+    return run_async(_weekly_giveaways())
+
+
+async def _weekly_giveaways() -> dict[str, Any]:
+    from html import escape
+
+    from app.adapters.telegram.http_bot import HttpTelegramBot
+    from app.core.config import get_settings
+    from app.db.session import get_session_factory
+    from app.domain.models import Giveaway
+    from app.services.ai_runtime import build_orchestrator
+    from app.services.app_settings import AppSettingsService
+    from app.services.giveaway_ideas import generate_week, week_start
+
+    channel_id = get_settings().giveaway_weekly_channel_id
+    if not channel_id:
+        return {"status": "disabled"}
+    async with get_session_factory()() as session:
+        exists = await session.scalar(
+            select(Giveaway.id).where(
+                Giveaway.channel_id == channel_id, Giveaway.week_of == week_start()
+            )
+        )
+        if exists:
+            return {"status": "exists"}
+        runner = await build_orchestrator(session)
+        try:
+            batch = await generate_week(session, channel_id, runner)
+            cfg = await AppSettingsService(session).telegram()
+            await session.commit()
+        finally:
+            if runner.hermes:
+                await runner.hermes.aclose()
+            if runner.llm:
+                await runner.llm.aclose()
+    if (get_settings().telegram_bot_enabled and cfg.bot_token
+            and cfg.owner_user_id and cfg.owner_user_id > 0):
+        bot = HttpTelegramBot(cfg.bot_token)
+        try:
+            titles = "\n".join(f"• {escape(v['title'])}" for v in batch.variants)
+            link = escape((cfg.dashboard_url or "").rstrip("/"))
+            await bot.send_message(
+                cfg.owner_user_id,
+                f"🎁 Три идеи на неделю\n\n{titles}\n\nВыберите одну в MANU AI → "
+                f"Розыгрыши.\n{link}/giveaways",
+            )
+        finally:
+            await bot.aclose()
+    return {"status": "created", "id": str(batch.id)}

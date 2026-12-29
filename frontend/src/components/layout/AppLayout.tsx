@@ -73,6 +73,7 @@ export function AppLayout({
 
         <nav className="flex-1 space-y-1 overflow-y-auto p-3">
           {NAV_ITEMS.map((item) => {
+            if (item.to === "/giveaways" && !user?.roles.includes("OWNER")) return null;
             const Icon = item.icon;
             return (
               <NavLink

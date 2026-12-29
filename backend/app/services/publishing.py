@@ -121,6 +121,16 @@ class PublishingService:
 
         approval = await posts.assert_publishable(post_id)
         media_paths = await self._resolve_media(version.media_ids)
+        extras = {}
+        target = self.channel_target
+        if version.giveaway is not None:
+            meta = version.giveaway
+            if str(target).lower() not in {meta["channel"].lower(), str(meta["chat_id"])}:
+                raise PublishBlocked("Канал публикации не совпадает с каналом розыгрыша")
+            target = meta["chat_id"]
+            extras["reply_markup"] = {
+                "inline_keyboard": [[{"text": meta["text"], "url": meta["url"]}]]
+            }
 
         job = existing_job
         if job is not None:
@@ -156,7 +166,8 @@ class PublishingService:
 
         try:
             result = await self.publisher.publish_post(
-                channel=self.channel_target,
+                channel=target,
+                **extras,
                 text=version.content or "",
                 entities=version.telegram_entities,
                 media_paths=media_paths,

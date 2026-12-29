@@ -330,6 +330,7 @@ export interface AgentTaskResult {
 }
 
 export interface PostVersion {
+  giveaway?: { text: string; url: string; contact: string } | null;
   id: string;
   post_id: string;
   version_number: number;

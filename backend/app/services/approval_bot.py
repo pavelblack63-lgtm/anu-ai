@@ -611,6 +611,10 @@ class ApprovalBotService:
             f"Версия: v{version.version_number}",
             f"Время: {scheduled}",
         ]
+        if version.giveaway:
+            button = version.giveaway
+            parts.append(f"Кнопка «{_escape(button['text'])}» → {_escape(button['url'])}")
+            parts.append(f"Контакт для выдачи приза — {_escape(button['contact'])}")
         if post.revision_round:
             note = _escape((post.revision_comment or "").strip() or "без комментария")
             parts.append(f"↩️ Доработка, раунд {post.revision_round}: {note}")

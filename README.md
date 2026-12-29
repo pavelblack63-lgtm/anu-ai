@@ -38,6 +38,7 @@ Hermes **не имеет доступа** к токену публикации, 
 | [`docs/DATABASE.md`](docs/DATABASE.md) | Структура PostgreSQL (22 таблицы, из живой БД) |
 | [`docs/API.md`](docs/API.md) | REST API (из OpenAPI) |
 | [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) | Руководство пользователя и эксплуатация |
+| [Еженедельные розыгрыши](docs/12-WEEKLY-GIVEAWAYS.md) | ТЗ, три варианта, участие через Telegram и подключение |
 | [`docs/GAP-ANALYSIS.md`](docs/GAP-ANALYSIS.md) | Сверка MASTER PROMPT v1.0 с реализацией |
 | [`AGENTS.md`](AGENTS.md) | Контекст проекта для AI-ассистентов |
 

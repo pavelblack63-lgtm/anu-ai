@@ -141,6 +141,7 @@ def compute_content_hash(
     content: str,
     telegram_entities: list | None,
     media_ids: list | None,
+    giveaway: dict | None = None,
 ) -> str:
     """Канонический SHA-256 контента версии."""
     payload = {
@@ -149,6 +150,9 @@ def compute_content_hash(
         "entities": telegram_entities or [],
         "media_ids": sorted(str(item) for item in (media_ids or [])),
     }
+    # Для обычных постов сохраняем хэши уже одобренных версий.
+    if giveaway is not None:
+        payload["giveaway"] = giveaway
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -218,6 +222,7 @@ class PostService:
         telegram_entities: list | None = None,
         editor_doc: dict | None = None,
         media_ids: list | None = None,
+        giveaway: dict | None = None,
         scheduled_at: datetime | None = None,
         rubric_id: uuid.UUID | None = None,
         segment_id: uuid.UUID | None = None,
@@ -244,6 +249,7 @@ class PostService:
         version = self._new_version(
             post=post,
             version_number=1,
+            giveaway=giveaway,
             title=title,
             content=content,
             telegram_entities=telegram_entities,
@@ -260,6 +266,7 @@ class PostService:
         *,
         post: Post,
         version_number: int,
+        giveaway: dict | None,
         title: str,
         content: str,
         telegram_entities: list | None,
@@ -270,12 +277,14 @@ class PostService:
         return PostVersion(
             post_id=post.id,
             version_number=version_number,
+            giveaway=giveaway,
             title=title,
             content=content,
             telegram_entities=telegram_entities,
             editor_doc=editor_doc,
             media_ids=media_ids,
             content_hash=compute_content_hash(
+                giveaway=giveaway,
                 title=title,
                 content=content,
                 telegram_entities=telegram_entities,
@@ -321,6 +330,7 @@ class PostService:
         version = self._new_version(
             post=post,
             version_number=next_number,
+            giveaway=current.giveaway if current else None,
             title=new_title,
             content=new_content,
             telegram_entities=new_entities,
@@ -459,6 +469,10 @@ class PostService:
         # создания approval, чтобы approval.scheduled_at совпал с post.scheduled_at.
         if post.scheduled_at is None and get_settings().auto_schedule_enabled:
             post.scheduled_at = await self.next_auto_slot()
+        if version.giveaway is not None:
+            from app.services.giveaways import validate_giveaway
+
+            await validate_giveaway(self.session, post, version)
         approval = Approval(
             post_id=post.id,
             post_version_id=version.id,
@@ -595,6 +609,7 @@ class PostService:
             raise PublishBlocked("У публикации нет версии")
 
         recomputed_hash = compute_content_hash(
+            giveaway=version.giveaway,
             title=version.title,
             content=version.content,
             telegram_entities=version.telegram_entities,
@@ -616,6 +631,10 @@ class PostService:
         if _utc(approval.scheduled_at) != _utc(post.scheduled_at):
             raise PublishBlocked("Время публикации изменилось после согласования")
 
+        if version.giveaway is not None:
+            from app.services.giveaways import validate_giveaway
+
+            await validate_giveaway(self.session, post, version)
         return approval
 
     async def publish_check(self, post_id: uuid.UUID) -> tuple[bool, str]:

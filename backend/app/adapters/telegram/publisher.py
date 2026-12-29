@@ -30,6 +30,7 @@ class TelegramPublisher(Protocol):
         text: str,
         entities: list[dict[str, Any]] | None,
         media_paths: list[Path],
+        reply_markup: dict | None = None,
     ) -> PublishResult:
         """Отправить текст и (опционально) одно фото или альбом."""
         ...

@@ -454,6 +454,16 @@ export function PostsPage() {
                     <TableRow key={post.id}>
                       <TableCell>
                         <p className="font-medium">{post.title || "Без заголовка"}</p>
+                        {post.current_version?.giveaway && (
+                          <details className="max-w-sm text-xs">
+                            <summary className="cursor-pointer text-primary">Пост и кнопка</summary>
+                            <p className="my-2 whitespace-pre-wrap">{post.current_version.content}</p>
+                            <p className="break-all">
+                              «{post.current_version.giveaway.text}» → {post.current_version.giveaway.url}
+                            </p>
+                            <p>Выдача приза через {post.current_version.giveaway.contact}</p>
+                          </details>
+                        )}
                         <p className="font-mono text-xs text-muted-foreground">
                           {shortId(post.id)} · hash{" "}
                           {post.current_version?.content_hash.slice(0, 8) ?? "—"}

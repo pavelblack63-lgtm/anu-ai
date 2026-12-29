@@ -10,12 +10,13 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -718,6 +719,8 @@ class PostVersion(Base):
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Только для розыгрышей. Входит в content_hash вместе с текстом.
+    giveaway: Mapped[dict | None] = mapped_column(JSONB)
     telegram_entities: Mapped[list | None] = mapped_column(JSONB)
     # JSON TipTap/ProseMirror — для повторного редактирования без потери структуры
     editor_doc: Mapped[dict | None] = mapped_column(JSONB)
@@ -944,6 +947,7 @@ class ResearchSource(Base, TimestampMixin):
 
     __tablename__ = "research_sources"
     __table_args__ = (
+        Index("ix_research_sources_source_type", "source_type"),
         Index("ix_research_sources_type_trust", "source_type", "trust_level"),
         UniqueConstraint("url", name="uq_research_sources_url"),
     )
@@ -1154,3 +1158,49 @@ class ContentPlanItem(Base, TimestampMixin):
         UUID(as_uuid=True), ForeignKey("posts.id", ondelete="SET NULL"), nullable=True
     )
     notes: Mapped[str | None] = mapped_column(Text)
+
+
+class Giveaway(Base, TimestampMixin):
+    """Три предложения на неделю, один выбранный анонс и один итог."""
+
+    __tablename__ = "giveaways"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "week_of", name="uq_giveaways_channel_week"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    channel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"))
+    week_of: Mapped[date] = mapped_column(Date)
+    variants: Mapped[list[dict]] = mapped_column(JSONB)
+    source: Mapped[str] = mapped_column(String(32))
+    announcement_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("posts.id", ondelete="CASCADE"), unique=True
+    )
+    result_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("posts.id", ondelete="RESTRICT"), unique=True
+    )
+    prize: Mapped[str | None] = mapped_column(Text)
+    closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    channel_username: Mapped[str | None] = mapped_column(String(64))
+    bot_username: Mapped[str | None] = mapped_column(String(64))
+    contact: Mapped[str | None] = mapped_column(String(64))
+    drawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    winner_ticket: Mapped[str | None] = mapped_column(String(12))
+    claim_code: Mapped[str | None] = mapped_column(String(24))
+
+
+class GiveawayEntry(Base):
+    """Один билет на Telegram-аккаунт. Публичный номер не раскрывает ID."""
+
+    __tablename__ = "giveaway_entries"
+    __table_args__ = (
+        UniqueConstraint("giveaway_id", "telegram_id", name="uq_giveaway_user"),
+        UniqueConstraint("giveaway_id", "ticket", name="uq_giveaway_ticket"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    giveaway_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("giveaways.id", ondelete="CASCADE"))
+    telegram_id: Mapped[int] = mapped_column(BigInteger)
+    ticket: Mapped[str] = mapped_column(String(12))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

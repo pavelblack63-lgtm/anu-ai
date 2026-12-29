@@ -18,6 +18,7 @@ class PostVersionOut(BaseModel):
     title: str
     content: str
     telegram_entities: list[Any] | None
+    giveaway: dict[str, Any] | None = None
     editor_doc: dict[str, Any] | None
     media_ids: list[Any] | None
     content_hash: str

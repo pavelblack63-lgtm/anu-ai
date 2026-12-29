@@ -3,6 +3,7 @@
 Секреты берутся только из окружения / .env. Никогда не хранятся в Git.
 """
 
+import uuid
 from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -117,6 +118,15 @@ class Settings(BaseSettings):
     # Канал публикации: @username или числовой id
     telegram_publish_channel: str = ""
     publishing_enabled: bool = True
+
+    # Отдельный публичный бот для участия. Пустой канал выключает расписание.
+    giveaway_bot_token: str = ""
+    giveaway_weekly_channel_id: uuid.UUID | None = None
+
+    @field_validator("giveaway_weekly_channel_id", mode="before")
+    @classmethod
+    def _optional_giveaway_channel(cls, value: Any) -> Any:
+        return None if value == "" else value
 
     # --- Hermes (ADR-002) ---
     hermes_base_url: str = "http://127.0.0.1:8642"

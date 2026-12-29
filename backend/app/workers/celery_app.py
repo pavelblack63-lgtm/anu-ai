@@ -18,6 +18,7 @@ import sys
 # Worker работает на prefork pool — см. app/workers/tasks.py:run_async
 # (свой event loop на задачу + dispose пула после неё).
 from celery import Celery
+from celery.schedules import crontab
 from celery.signals import worker_process_init
 
 from app.core.config import get_settings
@@ -83,6 +84,11 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
     beat_schedule={
+        # 10:00 мск. После сбоя — догоняем в следующие сутки. Одна подборка в неделю.
+        "weekly-giveaways": {
+            "task": "app.workers.tasks.weekly_giveaways",
+            "schedule": crontab(hour=7, minute=0),
+        },
         # Свип запланированных публикаций (§6.12): публикует только те посты,
         # у которых approval актуален — проверка выполняется внутри
         # PublishingService.publish (assert_publishable + content hash).
