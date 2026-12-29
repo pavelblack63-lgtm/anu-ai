@@ -42,12 +42,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { usePrimaryChannel } from "@/hooks/usePrimaryChannel";
 import { apiRequest } from "@/lib/api";
 import { formatDate, shortId } from "@/lib/utils";
 import type { EditorChange } from "@/lib/tiptap";
 import { useAuthStore } from "@/stores/auth";
 import type {
-  Channel,
   Post,
   PublishCheck,
   PublishJob,
@@ -87,12 +87,8 @@ export function PostsPage() {
   );
   const [checks, setChecks] = useState<Record<string, PublishCheck>>({});
 
-  const channels = useQuery({
-    queryKey: ["channels"],
-    queryFn: () => apiRequest<Channel[]>("/channels"),
-    staleTime: 30_000,
-  });
-  const channelId = channels.data?.[0]?.id;
+  const primary = usePrimaryChannel();
+  const channelId = primary.data?.id;
 
   const rubrics = useQuery({
     queryKey: ["rubrics"],
@@ -300,11 +296,14 @@ export function PostsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
+          {primary.isError && <ErrorState message={primary.error.message} onRetry={() => primary.refetch()} />}
+          {primary.data === null && <p>Для нового поста импортируйте основной канал.</p>}
           <div className="grid gap-3 md:grid-cols-2">
             <div className="space-y-1">
               <Label htmlFor="post-title">Заголовок</Label>
               <Input
                 id="post-title"
+                autoFocus={window.location.hash === "#post-title"}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 placeholder="Например: Капсула на осень"

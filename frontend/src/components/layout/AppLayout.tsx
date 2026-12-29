@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Moon, Sun, X } from "lucide-react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { CalendarDays, ChevronDown, LogOut, Menu, Moon, Search, Settings, Sun, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
-import { NAV_ITEMS } from "@/components/layout/nav";
-import { Button } from "@/components/ui/button";
+import { Brand } from "@/components/layout/Brand";
+import { navigationFor } from "@/components/layout/nav";
 import { apiRequest } from "@/lib/api";
-import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
 import type { PublicSettings } from "@/types";
@@ -16,21 +16,199 @@ interface AppLayoutProps {
   onOpenMobile: () => void;
 }
 
-export function AppLayout({
-  mobileOpen,
-  onCloseMobile,
-  onOpenMobile,
-}: AppLayoutProps) {
-  const { pathname } = useLocation();
-  const current =
-    NAV_ITEMS.find(
-      (item) => pathname === item.to || (!item.end && pathname.startsWith(`${item.to}/`)),
-    ) ?? NAV_ITEMS[0];
+const roleNames: Record<string, string> = { OWNER: "Владелец", EDITOR: "Редактор", VIEWER: "Просмотр" };
+const dateFormat = new Intl.DateTimeFormat("ru-RU", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Europe/Moscow",
+});
 
+function Today() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(new Date()), 60000);
+    return () => window.clearInterval(interval);
+  }, []);
+  return (
+    <div className="studio-today" title="По московскому времени">
+      <CalendarDays size={18} />
+      <time dateTime={now.toISOString()}>{dateFormat.format(now).replace(/ г\.$/, "")}</time>
+    </div>
+  );
+}
+
+function SectionSearch({ groups }: { groups: ReturnType<typeof navigationFor> }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const navigate = useNavigate();
+  const results = groups
+    .flatMap((group) => group.links)
+    .filter(({ label }) => label.toLowerCase().includes(query.trim().toLowerCase()));
+
+  function open() {
+    setQuery("");
+    dialog.current?.showModal();
+    input.current?.focus();
+  }
+
+  useEffect(() => {
+    function keydown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.code === "KeyK" && !event.altKey) {
+        event.preventDefault();
+        if (document.querySelector("dialog[open]")) return;
+        open();
+      }
+    }
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, []);
+
+  return (
+    <>
+      <button className="studio-search" onClick={open} aria-label="Поиск по разделам">
+        <Search size={18} />
+        <span>Поиск по разделам</span>
+        <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
+      </button>
+      <dialog
+        ref={dialog}
+        aria-label="Поиск по разделам"
+        className="studio-finder"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) dialog.current?.close();
+        }}
+      >
+        <div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (results.length) {
+                dialog.current?.close();
+                navigate(results[0].to);
+              }
+            }}
+          >
+            <Search size={20} />
+            <input
+              ref={input}
+              aria-label="Название раздела"
+              placeholder="Название раздела"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <button
+              type="button"
+              className="studio-icon"
+              aria-label="Закрыть поиск"
+              onClick={() => dialog.current?.close()}
+            >
+              <X size={20} />
+            </button>
+          </form>
+          <div className="studio-results">
+            {results.map(({ to, label, icon: Icon }) => (
+              <Link to={to} key={to} onClick={() => dialog.current?.close()}>
+                <Icon size={18} />
+                {label}
+              </Link>
+            ))}
+            {!results.length && <p role="status">Такого раздела нет</p>}
+          </div>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
+function Account() {
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
+  const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const name = user?.display_name || user?.email || "Гость";
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((s) => s[0])
+    .join("")
+    .toUpperCase();
+  const role = user ? user.roles.map((r) => roleNames[r] ?? r).join(", ") : "Без входа";
+
+  useEffect(() => {
+    if (!open) return;
+    function close(e: Event) {
+      if (!panel.current?.contains(e.target as Node)) setOpen(false);
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setOpen(false);
+        button.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("focusin", close);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("focusin", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  return (
+    <div className="studio-account" ref={panel}>
+      <button
+        ref={button}
+        className="studio-user"
+        aria-label={"Профиль · " + name}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="studio-initials">{initials}</span>
+        <span className="studio-identity">
+          <strong>{name}</strong>
+          <small>{role}</small>
+        </span>
+        <ChevronDown size={16} />
+      </button>
+      {open && (
+        <div className="studio-account-panel">
+          <div>
+            <strong>{name}</strong>
+            <small>{role}</small>
+          </div>
+          <Link to="/settings" onClick={() => setOpen(false)}>
+            <Settings size={17} />
+            Настройки
+          </Link>
+          {user ? (
+            <button onClick={logout}>
+              <LogOut size={17} />
+              Выйти
+            </button>
+          ) : (
+            <Link to="/login" onClick={() => setOpen(false)}>
+              Войти
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AppLayout({ mobileOpen, onCloseMobile, onOpenMobile }: AppLayoutProps) {
+  const { pathname } = useLocation();
+  const user = useAuthStore((state) => state.user);
   const theme = useThemeStore((state) => state.theme);
   const toggleTheme = useThemeStore((state) => state.toggle);
+  const groups = navigationFor(!!user?.roles.includes("OWNER"));
+  const menu = useRef<HTMLDialogElement>(null);
 
   const { data: settings } = useQuery({
     queryKey: ["public-settings"],
@@ -38,138 +216,93 @@ export function AppLayout({
     staleTime: 60_000,
   });
 
-  return (
-    <div className="min-h-screen">
-      {mobileOpen ? (
-        <div
-          className="fixed inset-0 z-30 bg-black/40 lg:hidden"
-          onClick={onCloseMobile}
-          aria-hidden
-        />
-      ) : null}
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const dialog = menu.current!;
+    dialog.showModal();
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const closeIfWide = () => {
+      if (wide.matches) onCloseMobile();
+    };
+    wide.addEventListener("change", closeIfWide);
+    return () => {
+      wide.removeEventListener("change", closeIfWide);
+      dialog.close();
+    };
+  }, [mobileOpen]);
 
-      <aside
-        className={cn(
-          "fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r bg-card transition-transform duration-200 lg:translate-x-0",
-          mobileOpen ? "translate-x-0" : "-translate-x-full",
-        )}
-      >
-        <div className="flex h-14 items-center justify-between border-b px-4">
-          <Link to="/" className="flex items-center gap-2" onClick={onCloseMobile}>
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
-              M
-            </span>
-            <span className="font-semibold tracking-tight">MANU AI</span>
-          </Link>
-          <button
-            type="button"
-            className="rounded-md p-1 text-muted-foreground hover:bg-accent lg:hidden"
-            onClick={onCloseMobile}
-            aria-label="Закрыть меню"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    if (menu.current?.open) onCloseMobile();
+  }, [pathname]);
 
-        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-          {NAV_ITEMS.map((item) => {
-            if (item.to === "/giveaways" && !user?.roles.includes("OWNER")) return null;
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onClick={onCloseMobile}
-                className={({ isActive }) =>
-                  cn(
-                    "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                    isActive
-                      ? "bg-primary/10 text-primary"
-                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                  )
-                }
-              >
-                <Icon className="h-4 w-4" />
-                {item.label}
-              </NavLink>
-            );
-          })}
-        </nav>
-
-        <div className="space-y-3 border-t p-3">
-          {settings && !settings.auth_required ? (
-            <div className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-              Dev-режим: аутентификация выключена
-            </div>
-          ) : null}
-
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium">
-                {user?.display_name ?? "Гость"}
-              </p>
-              <p className="truncate text-xs text-muted-foreground">
-                {user ? user.roles.join(", ") : settings?.environment ?? "—"}
-              </p>
-            </div>
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleTheme}
-                aria-label="Сменить тему"
-                title="Сменить тему"
-              >
-                {theme === "dark" ? (
-                  <Sun className="h-4 w-4" />
-                ) : (
-                  <Moon className="h-4 w-4" />
-                )}
-              </Button>
-              {user ? (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={logout}
-                  aria-label="Выйти"
-                  title="Выйти"
-                >
-                  <LogOut className="h-4 w-4" />
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="lg:hidden"
-            onClick={onOpenMobile}
-            aria-label="Открыть меню"
-          >
-            <span className="space-y-1">
-              <span className="block h-0.5 w-5 bg-current" />
-              <span className="block h-0.5 w-5 bg-current" />
-              <span className="block h-0.5 w-5 bg-current" />
-            </span>
-          </Button>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium">{current.label}</p>
-            <p className="truncate text-xs text-muted-foreground">
-              MANU AI · цифровой редактор
-            </p>
-          </div>
-        </header>
-
-        <main className="mx-auto w-full max-w-7xl animate-fade-in p-4 sm:p-6">
-          <Outlet />
-        </main>
+  const sidebar = (
+    <>
+      <div className="studio-logo">
+        <Link to="/" onClick={onCloseMobile}>
+          <Brand />
+        </Link>
+        <button className="studio-icon lg:hidden" onClick={onCloseMobile} aria-label="Закрыть меню">
+          <X size={22} />
+        </button>
       </div>
+      <nav aria-label="Основное меню">
+        {groups.map(({ title, links }) => (
+          <div key={title} className="studio-group">
+            <h2>{title}</h2>
+            {links.map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} end={to === "/"} onClick={onCloseMobile}>
+                <Icon size={19} />
+                {label}
+              </NavLink>
+            ))}
+          </div>
+        ))}
+      </nav>
+      {settings && !settings.auth_required && <p className="studio-warning">Вход без пароля разрешён</p>}
+    </>
+  );
+
+  return (
+    <div className="studio">
+      <aside className="studio-side">{sidebar}</aside>
+      {mobileOpen && (
+        <dialog
+          className="studio-menu"
+          ref={menu}
+          aria-label="Навигация"
+          onCancel={onCloseMobile}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onCloseMobile();
+          }}
+        >
+          <div className="studio-side">{sidebar}</div>
+        </dialog>
+      )}
+      <header className="studio-top">
+        <button className="studio-icon lg:hidden" onClick={onOpenMobile} aria-label="Открыть меню">
+          <Menu size={23} />
+        </button>
+        <Link to="/" className="studio-mobile-logo">
+          <Brand />
+        </Link>
+        <Today />
+        <div className="studio-tools">
+          <SectionSearch groups={groups} />
+          <button
+            className="studio-icon"
+            onClick={toggleTheme}
+            title="Сменить тему"
+            aria-label="Сменить тему"
+          >
+            {theme === "dark" ? <Sun size={21} /> : <Moon size={21} />}
+          </button>
+          <Account />
+        </div>
+      </header>
+      <main className="studio-main">
+        <Outlet />
+      </main>
     </div>
   );
 }

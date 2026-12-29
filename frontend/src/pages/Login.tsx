@@ -1,16 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { LogIn } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Brand } from "@/components/layout/Brand";
 import { Input, Label } from "@/components/ui/input";
 import { apiRequest } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
@@ -20,6 +13,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const token = useAuthStore((state) => state.token);
   const setSession = useAuthStore((state) => state.setSession);
+  const [visible, setVisible] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -51,84 +45,70 @@ export function LoginPage() {
   if (token) return <Navigate to="/" replace />;
 
   return (
-    <div className="grid min-h-screen place-items-center bg-muted/30 p-4">
-      <div className="w-full max-w-md space-y-4">
-        <div className="flex items-center gap-3">
-          <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-base font-bold text-primary-foreground">
-            M
-          </span>
-          <div>
-            <p className="text-lg font-semibold tracking-tight">MANU AI</p>
-            <p className="text-sm text-muted-foreground">
-              Цифровой редактор канала
-            </p>
+    <main className="studio-login">
+      <section>
+        <Brand />
+        <h1>Вход в редакцию</h1>
+        <p>Управление каналом и публикациями MANU</p>
+        <form
+          className="studio-login-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setError(null);
+            login.mutate();
+          }}
+        >
+          <div className="grid gap-2">
+            <Label htmlFor="email">Электронная почта</Label>
+            <Input
+              id="email"
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              required
+            />
           </div>
-        </div>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Вход</CardTitle>
-            <CardDescription>
-              Доступ только для пользователей платформы.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form
-              className="space-y-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setError(null);
-                login.mutate();
-              }}
-            >
-              <div className="space-y-1">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  autoComplete="username"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="password">Пароль</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                />
-              </div>
-
-              {error ? (
-                <p className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-sm text-destructive">
-                  {error}
-                </p>
-              ) : null}
-
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={login.isPending || !email || !password}
+          <div className="grid gap-2">
+            <Label htmlFor="password">Пароль</Label>
+            <div className="studio-password">
+              <Input
+                id="password"
+                type={visible ? "text" : "password"}
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+              <button
+                type="button"
+                className="studio-icon"
+                aria-label={visible ? "Скрыть пароль" : "Показать пароль"}
+                onClick={() => setVisible(!visible)}
               >
-                <LogIn className="h-4 w-4" />
-                {login.isPending ? "Вход…" : "Войти"}
-              </Button>
-            </form>
+                {visible ? <EyeOff size={19} /> : <Eye size={19} />}
+              </button>
+            </div>
+          </div>
 
-            {settings.data && !settings.data.auth_required ? (
-              <p className="mt-4 rounded-md bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400">
-                Dev-режим: AUTH_REQUIRED=false. Можно работать без входа, но для
-                проверки OWNER-функций войдите.
-              </p>
-            ) : null}
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+          {error ? (
+            <p className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+
+          <button type="submit" className="w-full" disabled={login.isPending || !email || !password}>
+            {login.isPending ? "Вход…" : "Войти"}
+          </button>
+        </form>
+
+        {settings.data && !settings.data.auth_required ? (
+          <p className="mt-4 rounded-md bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400">
+            Dev-режим: AUTH_REQUIRED=false. Можно работать без входа, но для проверки OWNER-функций войдите.
+          </p>
+        ) : null}
+      </section>
+      <div className="login-portrait" aria-hidden="true" />
+    </main>
   );
 }

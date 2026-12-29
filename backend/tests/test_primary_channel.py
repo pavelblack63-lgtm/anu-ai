@@ -101,6 +101,7 @@ async def test_channel_history_does_not_change_metrics(db_session, api_client):
     assert empty["channel"] is None and empty["messages"]["total"] == 0
     assert empty["import_stats"]["batches"] == 0
     assert empty["media"]["total"] == 0
+    assert empty["activity"] == []
     assert (await api_client.get("/api/v1/analytics/overview")).json()["posts"]["total"] == 0
 
     main = Channel(telegram_id=-1001224099327, title="MANU", username="manustylist")
@@ -141,6 +142,7 @@ async def test_channel_history_does_not_change_metrics(db_session, api_client):
 
     dash = (await api_client.get("/api/v1/dashboard/summary")).json()
     assert dash["channel"]["id"] == str(main.id)
+    assert dash["activity"] == [{"month": now.strftime("%Y-%m"), "total": 1, "with_text": 0}]
     assert dash["messages"] == {"total": 1, "with_text": 0, "by_type": {"message": 1}}
     assert dash["analysis"] == {"classified": 0, "rubrics": 0, "segments": 0, "brand_voice": False}
     assert dash["ideas"] == {"total": 0, "by_status": {}}

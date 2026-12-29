@@ -22,6 +22,12 @@ class DashboardMessages(BaseModel):
     by_type: dict[str, int]
 
 
+class DashboardMonth(BaseModel):
+    month: str
+    total: int
+    with_text: int
+
+
 class DashboardImport(BaseModel):
     batches: int
     last_status: str | None = None
@@ -65,6 +71,7 @@ class DashboardStatus(BaseModel):
 class DashboardSummaryOut(BaseModel):
     channel: DashboardChannel | None = None
     messages: DashboardMessages
+    activity: list[DashboardMonth]
     import_stats: DashboardImport
     analysis: DashboardAnalysis
     media: DashboardMedia

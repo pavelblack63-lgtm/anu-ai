@@ -145,7 +145,14 @@ export interface MediaSearchResult {
   description: string | null;
 }
 
+export interface ActivityMonth {
+  month: string;
+  total: number;
+  with_text: number;
+}
+
 export interface DashboardSummary {
+  activity?: ActivityMonth[];
   channel: {
     id: string;
     telegram_id: number;

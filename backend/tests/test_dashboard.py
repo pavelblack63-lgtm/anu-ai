@@ -224,3 +224,27 @@ async def test_unreadable_db_model_key_does_not_report_configured(
     response = await api_client.get("/api/v1/dashboard/summary")
     assert response.status_code == 200
     assert response.json()["status"]["llm_configured"] is False
+
+
+async def test_activity_groups_only_months_in_archive(db_session, api_client):
+    channel = Channel(telegram_id=1224099327, title="MANU")
+    db_session.add(channel)
+    await db_session.flush()
+    for mid, (date, text) in enumerate(
+        [("2026-03-01", "  "), ("2025-12-31", "Текст"), ("2026-03-03", "Пост")], start=1
+    ):
+        db_session.add(
+            ImportedMessage(
+                channel_id=channel.id,
+                telegram_message_id=mid,
+                date=datetime.fromisoformat(date).replace(tzinfo=UTC),
+                message_type="message",
+                text=text,
+            )
+        )
+    await db_session.commit()
+    data = (await api_client.get("/api/v1/dashboard/summary")).json()
+    assert data["activity"] == [
+        {"month": "2025-12", "total": 1, "with_text": 1},
+        {"month": "2026-03", "total": 2, "with_text": 1},
+    ]

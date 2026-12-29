@@ -8,10 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.session import get_session
-from app.domain.models import ImportBatch
+from app.domain.models import ImportBatch, ImportedMessage
 from app.schemas.dashboard import (
     DashboardChannel,
     DashboardImport,
+    DashboardMonth,
     DashboardStatus,
     DashboardSummaryOut,
 )
@@ -31,6 +32,15 @@ async def dashboard_summary(
     channel = await primary_channel(session)
     channel_id = channel.id if channel else None
     metrics = await channel_summary(session, channel_id)
+    # Даты архива импортируются в UTC. Группируем в том же часовом поясе
+    # независимо от часового пояса сеанса PostgreSQL.
+    month = func.to_char(func.timezone("UTC", ImportedMessage.date), "YYYY-MM")
+    activity = await session.execute(
+        select(month, func.count(), func.count().filter(func.trim(ImportedMessage.text) != ""))
+        .where(ImportedMessage.channel_id == channel_id)
+        .group_by(month)
+        .order_by(month)
+    )
     batches = await session.scalar(
         select(func.count()).select_from(ImportBatch).where(ImportBatch.channel_id == channel_id)
     )
@@ -49,13 +59,17 @@ async def dashboard_summary(
             DashboardChannel(
                 id=channel.id,
                 telegram_id=channel.telegram_id,
-                username=channel.username,
+                username=channel.username or settings.telegram_channel_username.lstrip("@") or None,
                 title=channel.title,
             )
             if channel
             else None
         ),
         messages=metrics.messages,
+        activity=[
+            DashboardMonth(month=bucket, total=total, with_text=with_text)
+            for bucket, total, with_text in activity
+        ],
         import_stats=DashboardImport(
             batches=batches,
             last_status=last_batch.status if last_batch else None,

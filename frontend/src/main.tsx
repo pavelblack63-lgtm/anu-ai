@@ -4,7 +4,10 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
 import { App } from "@/App";
+import "@fontsource-variable/manrope";
+import "@fontsource-variable/playfair-display";
 import "@/index.css";
+import "@/studio.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {

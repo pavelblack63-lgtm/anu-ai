@@ -4,32 +4,32 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 10%;
+    --background: 30 23% 97%;
+    --foreground: 345 13% 13%;
     --card: 0 0% 100%;
     --card-foreground: 240 10% 10%;
-    --primary: 335 60% 38%;
+    --primary: 342 58% 29%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 240 5% 96%;
+    --secondary: 24 18% 95%;
     --secondary-foreground: 240 6% 10%;
-    --muted: 240 5% 96%;
-    --muted-foreground: 240 4% 42%;
-    --accent: 335 45% 96%;
-    --accent-foreground: 335 60% 30%;
+    --muted: 24 18% 95%;
+    --muted-foreground: 345 4% 40%;
+    --accent: 340 35% 95%;
+    --accent-foreground: 342 58% 29%;
     --destructive: 0 72% 48%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 6% 90%;
+    --border: 26 13% 89%;
     --input: 240 6% 88%;
-    --ring: 335 60% 38%;
-    --radius: 0.75rem;
+    --ring: 342 58% 29%;
+    --radius: 0.9rem;
   }
 
   .dark {
-    --background: 240 10% 6%;
+    --background: 327 10% 8%;
     --foreground: 0 0% 96%;
-    --card: 240 8% 9%;
+    --card: 333 8% 12%;
     --card-foreground: 0 0% 96%;
-    --primary: 335 70% 62%;
+    --primary: 339 65% 77%;
     --primary-foreground: 240 10% 8%;
     --secondary: 240 6% 14%;
     --secondary-foreground: 0 0% 96%;
@@ -39,9 +39,9 @@
     --accent-foreground: 335 70% 86%;
     --destructive: 0 62% 46%;
     --destructive-foreground: 0 0% 98%;
-    --border: 240 6% 18%;
+    --border: 330 5% 22%;
     --input: 240 6% 20%;
-    --ring: 335 70% 62%;
+    --ring: 339 65% 77%;
   }
 
   * {
