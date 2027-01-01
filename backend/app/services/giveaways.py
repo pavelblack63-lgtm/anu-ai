@@ -148,7 +148,8 @@ async def _review_post(
         g.result_id = post.id
     else:
         g.announcement_id = post.id
-    await posts.submit(post.id)
+    if not get_settings().telegram_review_require_photo:
+        await posts.submit(post.id)
     await write_audit(
         session,
         action=(

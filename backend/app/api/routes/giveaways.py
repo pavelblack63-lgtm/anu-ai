@@ -65,6 +65,7 @@ async def overview(channel_id: uuid.UUID, session: AsyncSession = Depends(get_se
     now = datetime.now(UTC)
     return {
         "week_of": week_start(),
+        "review_photo_required": get_settings().telegram_review_require_photo,
         "weekly": channel_id == get_settings().giveaway_weekly_channel_id,
         "bot_configured": bool(get_settings().giveaway_bot_token),
         "items": [

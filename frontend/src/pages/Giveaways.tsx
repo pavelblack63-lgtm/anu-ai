@@ -38,6 +38,7 @@ interface Batch {
 interface Overview {
   week_of: string;
   weekly: boolean;
+  review_photo_required?: boolean;
   bot_configured: boolean;
   items: Batch[];
 }
@@ -61,8 +62,8 @@ function dateMSK(iso: string) {
   });
 }
 
-function ChooseIdea({ batch, ready, refresh }: {
-  batch: Batch; ready: boolean; refresh: () => void;
+function ChooseIdea({ batch, ready, photoRequired, refresh }: {
+  batch: Batch; ready: boolean; photoRequired: boolean; refresh: () => void;
 }) {
   const [selected, setSelected] = useState(0);
   const [draft, setDraft] = useState(batch.variants[0]);
@@ -80,7 +81,7 @@ function ChooseIdea({ batch, ready, refresh }: {
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-semibold">Выберите одну идею на неделю</h2>
-        <Badge variant="outline">{batch.source === "templates" ? "Шаблоны MANU" : "Идеи AI"}</Badge>
+        <Badge variant="outline">{batch.source === "templates" ? "Шаблоны MANU" : batch.source === "codex" ? "Подборка Codex" : "Идеи AI"}</Badge>
       </div>
       <div className="grid gap-3 md:grid-cols-3">
         {batch.variants.map((v, index) => (
@@ -143,7 +144,7 @@ function ChooseIdea({ batch, ready, refresh }: {
               </div>
               {launch.error && <p role="alert" className="text-destructive">{launch.error.message}</p>}
               <Button type="submit" disabled={!ready || launch.isPending}>
-                <Send className="h-4 w-4" /> {launch.isPending ? "Проверяем бота…" : "На согласование"}
+                <Send className="h-4 w-4" /> {launch.isPending ? "Проверяем бота…" : photoRequired ? "Сохранить черновик" : "На согласование"}
               </Button>
             </div>
           </form>
@@ -153,7 +154,7 @@ function ChooseIdea({ batch, ready, refresh }: {
   );
 }
 
-function Round({ item, refresh }: { item: Batch; refresh: () => void }) {
+function Round({ item, photoRequired, refresh }: { item: Batch; photoRequired: boolean; refresh: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const draw = useMutation({
     mutationFn: () => apiRequest("/giveaways/" + item.id + "/draw", { method: "POST" }),
@@ -175,6 +176,7 @@ function Round({ item, refresh }: { item: Batch; refresh: () => void }) {
         <CardTitle>{item.prize}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
+        {photoRequired && status === "DRAFT" && <p>Перед согласованием к черновику нужно добавить фото. Это можно поручить Codex.</p>}
         {item.closes_at && <p>Окончание приёма — {dateMSK(item.closes_at)} мск</p>}
         {results && (
           item.winner_ticket ? (
@@ -190,13 +192,13 @@ function Round({ item, refresh }: { item: Batch; refresh: () => void }) {
         )}
         {item.result_status === "CANCELLED" && (
           <Button variant="outline" onClick={() => draw.mutate()} disabled={draw.isPending}>
-            Вернуть те же итоги на согласование
+            {photoRequired ? "Восстановить черновик итогов" : "Вернуть те же итоги на согласование"}
           </Button>
         )}
         {item.can_draw && (
           confirm ? (
             <div className="space-y-2">
-              <p>Бот зафиксирует результат один раз и отправит итоги на согласование.</p>
+              <p>{photoRequired ? "Бот зафиксирует результат один раз и создаст черновик итогов." : "Бот зафиксирует результат один раз и отправит итоги на согласование."}</p>
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => draw.mutate()} disabled={draw.isPending}>
                   {draw.isPending ? "Проверяем подписку…" : "Подтвердить итоги"}
@@ -244,7 +246,7 @@ function ChannelGiveaways({ channelId, ownerId }: { channelId: string; ownerId: 
 
   if (overview.isError) return <ErrorState message={overview.error.message} onRetry={refresh} />;
   if (!overview.data) return <LoadingState />;
-  const { items, weekly, week_of, bot_configured } = overview.data;
+  const { items, weekly, week_of, bot_configured, review_photo_required: photoRequired = false } = overview.data;
   const current = items.find((item) => item.week_of === week_of);
   return (
     <div className="space-y-5">
@@ -280,10 +282,10 @@ function ChannelGiveaways({ channelId, ownerId }: { channelId: string; ownerId: 
           }
         />
       ) : (!current.announcement_id || current.announcement_status === "CANCELLED") && (
-        <ChooseIdea key={current.id} batch={current} ready={bot_configured} refresh={refresh} />
+        <ChooseIdea key={current.id} batch={current} ready={bot_configured} photoRequired={photoRequired} refresh={refresh} />
       )}
       {items.filter((item) => item.announcement_id && item.announcement_status !== "CANCELLED")
-        .map((item) => <Round key={item.id} item={item} refresh={refresh} />)}
+        .map((item) => <Round key={item.id} item={item} photoRequired={photoRequired} refresh={refresh} />)}
     </div>
   );
 }
