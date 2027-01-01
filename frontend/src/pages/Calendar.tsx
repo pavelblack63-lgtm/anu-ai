@@ -12,10 +12,20 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { apiRequest } from "@/lib/api";
-import { formatDate } from "@/lib/utils";
 import type { Post } from "@/types";
 
 const WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+const moscow = "Europe/Moscow";
+const moscowDay = new Intl.DateTimeFormat("sv-SE", { timeZone: moscow, dateStyle: "short" });
+const moscowTime = new Intl.DateTimeFormat("ru-RU", {
+  timeZone: moscow, hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
+
+function todayInMoscow(): Date {
+  const [year, month, day] = moscowDay.format(new Date()).split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -50,7 +60,7 @@ function statusDot(status: string): string {
 
 export function CalendarPage() {
   const queryClient = useQueryClient();
-  const [month, setMonth] = useState(() => startOfMonth(new Date()));
+  const [month, setMonth] = useState(() => startOfMonth(todayInMoscow()));
   const [dragging, setDragging] = useState<string | null>(null);
   const [overDay, setOverDay] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(
@@ -65,7 +75,7 @@ export function CalendarPage() {
     queryKey: ["calendar", from, to],
     queryFn: () =>
       apiRequest<Post[]>("/calendar", {
-        params: { date_from: from, date_to: to },
+        params: { date_from: from + "T00:00:00+03:00", date_to: to + "T23:59:59.999999+03:00" },
       }),
   });
 
@@ -73,7 +83,7 @@ export function CalendarPage() {
     const map = new Map<string, Post[]>();
     for (const post of calendar.data ?? []) {
       if (!post.scheduled_at) continue;
-      const key = post.scheduled_at.slice(0, 10);
+      const key = moscowDay.format(new Date(post.scheduled_at));
       const list = map.get(key) ?? [];
       list.push(post);
       map.set(key, list);
@@ -83,8 +93,8 @@ export function CalendarPage() {
 
   const move = useMutation({
     mutationFn: ({ post, day }: { post: Post; day: string }) => {
-      const time = post.scheduled_at?.slice(11, 19) ?? "12:00:00";
-      const scheduled = `${day}T${time}Z`;
+      const time = post.scheduled_at ? moscowTime.format(new Date(post.scheduled_at)) : "12:00:00";
+      const scheduled = `${day}T${time}+03:00`;
       return apiRequest<Post>(`/posts/${post.id}/schedule`, {
         method: "POST",
         body: { scheduled_at: scheduled },
@@ -93,9 +103,9 @@ export function CalendarPage() {
     onSuccess: (post) => {
       setMessage({
         kind: "ok",
-        text: `«${post.title || "Без заголовка"}» перенесена на ${formatDate(
-          post.scheduled_at,
-        )}. Согласование сброшено (если было) — требуется повторное.`,
+        text: `«${post.title || "Без заголовка"}» перенесена на ${post.scheduled_at ? new Date(post.scheduled_at).toLocaleString("ru-RU", {
+          timeZone: moscow, dateStyle: "short", timeStyle: "short",
+        }) : "—"} по Москве. Согласование сброшено (если было) — требуется повторное.`,
       });
       queryClient.invalidateQueries({ queryKey: ["calendar"] });
       queryClient.invalidateQueries({ queryKey: ["posts"] });
@@ -112,13 +122,13 @@ export function CalendarPage() {
     <div className="space-y-6">
       <PageHeader
         title="Календарь"
-        description="Перетащите публикацию на другой день. Перенос времени аннулирует согласование."
+        description="Время московское. Перетащите публикацию на другой день. Перенос времени аннулирует согласование."
         actions={
           <div className="flex items-center gap-1">
             <Button variant="outline" size="icon" onClick={() => shiftMonth(-1)} aria-label="Предыдущий месяц">
               <ChevronLeft className="h-4 w-4" />
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setMonth(startOfMonth(new Date()))}>
+            <Button variant="outline" size="sm" onClick={() => setMonth(startOfMonth(todayInMoscow()))}>
               Сегодня
             </Button>
             <Button variant="outline" size="icon" onClick={() => shiftMonth(1)} aria-label="Следующий месяц">
@@ -170,7 +180,7 @@ export function CalendarPage() {
               const key = isoDate(day);
               const posts = byDay.get(key) ?? [];
               const inMonth = day.getMonth() === month.getMonth();
-              const isToday = key === isoDate(new Date());
+              const isToday = key === isoDate(todayInMoscow());
               return (
                 <div
                   key={key}
@@ -222,7 +232,7 @@ export function CalendarPage() {
                           </span>
                         </div>
                         <div className="mt-0.5 flex items-center justify-between text-[10px] text-muted-foreground">
-                          <span>{post.scheduled_at?.slice(11, 16)}</span>
+                          <span>{post.scheduled_at && moscowTime.format(new Date(post.scheduled_at)).slice(0, 5)}</span>
                           <span>{post.status}</span>
                         </div>
                       </div>

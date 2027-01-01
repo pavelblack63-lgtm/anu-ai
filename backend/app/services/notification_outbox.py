@@ -87,7 +87,7 @@ async def deliver_review_event(
     row_id: uuid.UUID, bot: TelegramBot, dashboard_url: str, *, max_attempts: int = 5
 ) -> tuple[str, TelegramApprovalMessage | None]:
     from app.services.approval_bot import ApprovalBotService
-    from app.services.posts import PostNotFound, PostService, PostStateError
+    from app.services.posts import PostNotFound, PostService, PostStateError, ReviewPhotoRequired
 
     factory = get_session_factory()
     async with factory() as session:
@@ -146,6 +146,10 @@ async def deliver_review_event(
                     allow_approve=row.can_approve,
                     expected_version_id=row.post_version_id,
                 )
+        except ReviewPhotoRequired:
+            row.status = "failed"
+            row.last_error = "Фото недоступно или права не подтверждены"
+            outcome = "failed"
         except (PostNotFound, PostStateError):
             row.status = "failed"
             row.last_error = "stale: статус поста или версия изменились до отправки"

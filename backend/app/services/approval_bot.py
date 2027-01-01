@@ -33,10 +33,11 @@ from app.adapters.errors import (
     AdapterUncertain,
 )
 from app.adapters.telegram.base import TelegramBot
+from app.core.config import get_settings
 from app.domain.media_rights import can_use_in_publication
 from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
 from app.services.auth import get_user_roles, write_audit
-from app.services.posts import PostError, PostNotFound, PostService, PostStateError
+from app.services.posts import PostError, PostNotFound, PostService, PostStateError, ReviewPhotoRequired
 
 logger = logging.getLogger("manu.approval_bot")
 
@@ -143,6 +144,14 @@ class ApprovalBotService:
 
     # --- Медиа в карточке ------------------------------------------------
 
+    async def require_review_photo(self, version: PostVersion) -> list[Path]:
+        paths = await self._resolve_media_paths(list(version.media_ids or []))
+        if not paths:
+            raise ReviewPhotoRequired(
+                "Добавьте фото и подтвердите права в медиатеке перед отправкой на согласование."
+            )
+        return paths
+
     async def _send_card(
         self,
         chat_id: int,
@@ -157,7 +166,12 @@ class ApprovalBotService:
         «👇» (Telegram не поддерживает кнопки в медиагруппе).
         Нет фото или явный отказ — текст. Неопределённая доставка требует сверки.
         """
-        paths = (await self._resolve_media_paths(list(version.media_ids or [])))[:MAX_PREVIEW_MEDIA]
+        require_photo = get_settings().telegram_review_require_photo
+        if require_photo:
+            paths = await self.require_review_photo(version)
+        else:
+            paths = await self._resolve_media_paths(list(version.media_ids or []))
+        paths = paths[:MAX_PREVIEW_MEDIA]
         if paths:
             caption, parse_mode = self._caption_text(text)
             try:
@@ -180,6 +194,8 @@ class ApprovalBotService:
                 ):
                     raise AdapterUncertain("Telegram не подтвердил все фото альбома")
             except (AdapterUnavailable, AdapterResponseError) as exc:
+                if require_photo:
+                    raise
                 logger.warning(
                     "approval card: фото не отправлено (%s) — шлю текстом", exc, exc_info=True
                 )

@@ -76,6 +76,10 @@ class PostStateError(PostError):
     pass
 
 
+class ReviewPhotoRequired(PostStateError):
+    """Для карточки согласования нужна доступная фотография."""
+
+
 class PublishBlocked(PostError):
     """Публикация запрещена (нет approval / hash не совпал / статус)."""
 
@@ -362,6 +366,10 @@ class PostService:
         version = await self.current_version(post_id)
         if version is None:
             raise PostStateError("У публикации нет версии")
+        if get_settings().telegram_review_require_photo:
+            from app.services.approval_bot import ApprovalBotService
+
+            await ApprovalBotService(self.session, None).require_review_photo(version)
         if post.status == REVISION:
             # Доработка завершена: закрываем открытые запросы и фиксируем,
             # какая версия их закрыла.

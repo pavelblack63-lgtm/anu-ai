@@ -108,6 +108,7 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_bot_username: str = ""
     telegram_bot_enabled: bool = True
+    telegram_review_require_photo: bool = False
     telegram_webhook_secret: str = ""
     telegram_webhook_url: str = ""
     telegram_dashboard_url: str = "http://localhost:5173"
