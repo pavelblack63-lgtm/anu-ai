@@ -171,19 +171,23 @@ async def _weekly_giveaways() -> dict[str, Any]:
     from app.domain.models import Giveaway
     from app.services.ai_runtime import build_orchestrator
     from app.services.app_settings import AppSettingsService
-    from app.services.giveaway_ideas import generate_week, week_start
+    from app.services.giveaway_ideas import generate_week, is_cycle_week, week_start
     from app.services.primary_channel import is_primary_channel
 
-    channel_id = get_settings().giveaway_weekly_channel_id
+    settings = get_settings()
+    channel_id = settings.giveaway_weekly_channel_id
     if not channel_id:
         return {"status": "disabled"}
+    week = week_start()
+    if not is_cycle_week(week, settings.giveaway_cycle_start, settings.giveaway_interval_weeks):
+        return {"status": "outside_cycle"}
     async with get_session_factory()() as session:
         if not await is_primary_channel(session, channel_id):
             logger.warning("GIVEAWAY_WEEKLY_CHANNEL_ID не соответствует основному каналу")
             return {"status": "invalid_channel"}
         exists = await session.scalar(
             select(Giveaway.id).where(
-                Giveaway.channel_id == channel_id, Giveaway.week_of == week_start()
+                Giveaway.channel_id == channel_id, Giveaway.week_of == week
             )
         )
         if exists:

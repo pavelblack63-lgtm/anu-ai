@@ -38,6 +38,7 @@ interface Batch {
 interface Overview {
   week_of: string;
   weekly: boolean;
+  interval_weeks?: number;
   review_photo_required?: boolean;
   bot_configured: boolean;
   items: Batch[];
@@ -246,12 +247,12 @@ function ChannelGiveaways({ channelId, ownerId }: { channelId: string; ownerId: 
 
   if (overview.isError) return <ErrorState message={overview.error.message} onRetry={refresh} />;
   if (!overview.data) return <LoadingState />;
-  const { items, weekly, week_of, bot_configured, review_photo_required: photoRequired = false } = overview.data;
+  const { items, weekly, week_of, bot_configured, interval_weeks = 3, review_photo_required: photoRequired = false } = overview.data;
   const current = items.find((item) => item.week_of === week_of);
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        <span>{weekly ? "Новая подборка по понедельникам в 10:00 мск" : "Ручной подбор идей"}</span>
+        <span>{weekly ? interval_weeks === 1 ? "Подборка каждый понедельник в 10:00 МСК" : `Подборка каждые ${interval_weeks} нед. в понедельник в 10:00 МСК` : "Ручной подбор идей"}</span>
         <Button size="sm" variant="outline" onClick={refresh} disabled={overview.isFetching}>
           <RefreshCw className="h-4 w-4" /> Обновить
         </Button>

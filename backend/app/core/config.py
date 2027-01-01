@@ -4,11 +4,12 @@
 """
 
 import uuid
+from datetime import date
 from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -123,6 +124,15 @@ class Settings(BaseSettings):
     # Отдельный публичный бот для участия. Пустой канал выключает расписание.
     giveaway_bot_token: str = ""
     giveaway_weekly_channel_id: uuid.UUID | None = None
+    giveaway_interval_weeks: int = Field(default=3, ge=1)
+    giveaway_cycle_start: date = date(2027, 1, 4)
+
+    @field_validator("giveaway_cycle_start")
+    @classmethod
+    def _monday(cls, value: date) -> date:
+        if value.weekday() != 0:
+            raise ValueError("Начало цикла должно приходиться на понедельник")
+        return value
 
     @field_validator("giveaway_weekly_channel_id", mode="before")
     @classmethod

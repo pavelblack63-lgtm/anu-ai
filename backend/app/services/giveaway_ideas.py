@@ -56,6 +56,11 @@ def week_start() -> date:
     return today - timedelta(days=today.weekday())
 
 
+def is_cycle_week(week: date, start: date, interval: int) -> bool:
+    days = (week - start).days
+    return days >= 0 and days % (interval * 7) == 0
+
+
 async def generate_week(
     session: AsyncSession,
     channel_id: uuid.UUID,
