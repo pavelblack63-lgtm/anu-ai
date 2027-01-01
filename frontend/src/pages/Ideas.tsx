@@ -67,7 +67,7 @@ export function IdeasPage() {
     <div className="space-y-6">
       <PageHeader
         title="Идеи контента"
-        description="Генерация идей через AI-исполнителя (Hermes / LLM) и ручной список предложений."
+        description="Генерация идей через Codex и ручной список предложений."
         actions={
           <Button variant="outline" size="sm" onClick={() => ideas.refetch()} disabled={ideas.isFetching}>
             <RefreshCw className="h-4 w-4" /> Обновить

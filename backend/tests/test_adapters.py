@@ -1,4 +1,4 @@
-"""Unit-тесты адаптеров Hermes и LLM (без сети, на MockTransport)."""
+"""Unit-тесты адаптеров Codex и LLM (без сети, на MockTransport)."""
 
 from __future__ import annotations
 
@@ -9,13 +9,10 @@ import httpx
 import pytest
 
 from app.adapters.errors import (
-    AdapterAuthError,
     AdapterResponseError,
-    AdapterTimeout,
     AdapterUnavailable,
     AIUnavailable,
 )
-from app.adapters.hermes.http_adapter import HttpHermesAdapter
 from app.adapters.llm.openai_compatible import OpenAICompatibleAdapter
 from app.agents.orchestrator import (
     AIResult,
@@ -27,113 +24,6 @@ from app.agents.orchestrator import (
 
 def _json_response(payload: dict[str, Any], status: int = 200) -> httpx.Response:
     return httpx.Response(status, content=json.dumps(payload).encode())
-
-
-# =====================================================================
-# Hermes
-# =====================================================================
-
-
-def _hermes_handler(calls: list[httpx.Request]):
-    async def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(request)
-        path = request.url.path
-        if path == "/health":
-            return _json_response({"status": "ok"})
-        if path == "/v1/capabilities":
-            return _json_response({"features": ["runs"], "version": "1.0"})
-        if path == "/v1/runs" and request.method == "POST":
-            return _json_response({"run_id": "run-1", "status": "pending"}, status=202)
-        if path == "/v1/runs/run-1":
-            return _json_response(
-                {
-                    "run_id": "run-1",
-                    "status": "completed",
-                    "output": {"content": "готово"},
-                    "usage": {"tokens": 10},
-                }
-            )
-        if path == "/v1/runs/run-1/stop":
-            return httpx.Response(202)
-        return httpx.Response(404)
-
-    return handler
-
-
-async def test_hermes_health_capabilities_and_run() -> None:
-    calls: list[httpx.Request] = []
-    client = httpx.AsyncClient(
-        transport=httpx.MockTransport(_hermes_handler(calls)),
-        base_url="http://hermes",
-    )
-    adapter = HttpHermesAdapter("http://hermes", api_key="secret", client=client)
-
-    health = await adapter.health_check()
-    assert health.ok is True
-
-    caps = await adapter.get_capabilities()
-    assert caps["features"] == ["runs"]
-
-    result = await adapter.run_task(
-        "text_generation",
-        {"prompt": "hi"},
-        {"role": "post_writer"},
-        30,
-        idempotency_key="idem-123",
-    )
-    assert result.run_id == "run-1"
-    assert result.status == "pending"
-
-    completed = await adapter.get_run("run-1")
-    assert completed.status == "completed"
-    assert completed.output == {"content": "готово"}
-
-    assert await adapter.cancel_task("run-1") is True
-
-    # Idempotency-Key передан в POST /v1/runs
-    post = next(c for c in calls if c.method == "POST" and c.url.path == "/v1/runs")
-    assert post.headers["Idempotency-Key"] == "idem-123"
-    # API-ключ ушёл в Authorization, но не в тело
-    assert post.headers["Authorization"] == "Bearer secret"
-    await client.aclose()
-
-
-async def test_hermes_unreachable_and_timeout() -> None:
-    async def unreachable(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused")
-
-    async def timeout(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectTimeout("slow")
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(unreachable), base_url="http://hermes")
-    adapter = HttpHermesAdapter("http://hermes", client=client)
-    health = await adapter.health_check()
-    assert health.ok is False and health.status == "unreachable"
-    await client.aclose()
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(timeout), base_url="http://hermes")
-    adapter = HttpHermesAdapter("http://hermes", client=client)
-    health = await adapter.health_check()
-    assert health.ok is False and health.status == "timeout"
-    with pytest.raises(AdapterTimeout):
-        await adapter.run_task("text_generation", {}, {}, 5)
-    await client.aclose()
-
-
-async def test_hermes_invalid_json_raises() -> None:
-    async def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"not-json")
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://hermes")
-    adapter = HttpHermesAdapter("http://hermes", client=client)
-    with pytest.raises(AdapterResponseError):
-        await adapter.get_capabilities()
-    await client.aclose()
-
-
-# =====================================================================
-# LLM (OpenAI-compatible)
-# =====================================================================
 
 
 def _llm_handler(calls: list[httpx.Request]):
@@ -256,36 +146,15 @@ async def test_llm_embed_count_mismatch() -> None:
 # =====================================================================
 
 
-class FakeHermes:
-    def __init__(self, *, fail: bool = False, output: str = "hermes result") -> None:
+class FakeCodex:
+    def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
-        self.output = output
-        self.cancelled: list[str] = []
 
-    async def health_check(self):  # pragma: no cover - не используется
-        raise NotImplementedError
-
-    async def get_capabilities(self):  # pragma: no cover
-        return {}
-
-    async def run_task(self, task_type, payload, context, timeout_seconds, *, idempotency_key=None):
+    async def complete(self, prompt, *, timeout):  # noqa: ASYNC109
+        assert prompt and timeout
         if self.fail:
-            raise AdapterUnavailable("hermes down")
-        from app.adapters.hermes.base import HermesRunResult
-
-        return HermesRunResult(
-            run_id="r1", status="completed", output={"content": self.output}, raw={}
-        )
-
-    async def get_run(self, task_id):  # pragma: no cover
-        raise NotImplementedError
-
-    async def cancel_task(self, task_id):
-        self.cancelled.append(task_id)
-        return True
-
-    async def aclose(self):
-        return None
+            raise AdapterUnavailable("Codex недоступен")
+        return '{"answer": "Codex"}'
 
 
 class FakeLLM:
@@ -319,41 +188,34 @@ class FakeLLM:
         return None
 
 
-async def test_orchestrator_prefers_hermes(tmp_path) -> None:
-    (tmp_path / "post_writer").mkdir()
-    (tmp_path / "post_writer" / "system.md").write_text("SYS", encoding="utf-8")
+async def test_orchestrator_prefers_codex(tmp_path) -> None:
     llm = FakeLLM()
-    orch = Orchestrator(hermes=FakeHermes(), llm=llm, prompts_dir=tmp_path)
-
-    result = await orch.run("text_generation", {"prompt": "x"})
-    assert result.source == "hermes"
-    assert result.content == "hermes result"
+    orch = Orchestrator(codex=FakeCodex(), llm=llm, prompts_dir=tmp_path)
+    result = await orch.run("research", {}, json_output=True)
+    assert result.source == "codex"
+    assert result.data == {"answer": "Codex"}
     assert llm.calls == 0
 
 
-async def test_orchestrator_falls_back_to_llm(tmp_path) -> None:
-    (tmp_path / "post_writer").mkdir()
-    (tmp_path / "post_writer" / "system.md").write_text("SYS", encoding="utf-8")
-    llm = FakeLLM(content="готовый текст")
-    orch = Orchestrator(hermes=FakeHermes(fail=True), llm=llm, prompts_dir=tmp_path)
-
-    result = await orch.run("text_generation", {"prompt": "x"})
-    assert result.source == "llm"
-    assert result.content == "готовый текст"
-    assert llm.calls == 1
+async def test_orchestrator_surfaces_codex_failure(tmp_path) -> None:
+    llm = FakeLLM()
+    orch = Orchestrator(codex=FakeCodex(fail=True), llm=llm, prompts_dir=tmp_path)
+    with pytest.raises(AdapterUnavailable):
+        await orch.run("research", {})
+    assert llm.calls == 0
 
 
-async def test_orchestrator_requires_hermes_for_research(tmp_path) -> None:
-    orch = Orchestrator(hermes=FakeHermes(fail=True), llm=FakeLLM(), prompts_dir=tmp_path)
-    with pytest.raises(AIUnavailable):
-        await orch.run("research", {"topic": "x"})
+async def test_orchestrator_without_provider_fails(tmp_path) -> None:
+    orch = Orchestrator(llm=None, prompts_dir=tmp_path)
+    with pytest.raises(AIUnavailable, match="Codex"):
+        await orch.run("text_generation", {})
 
 
 async def test_orchestrator_json_retry_then_error(tmp_path) -> None:
     (tmp_path / "post_writer").mkdir()
     (tmp_path / "post_writer" / "system.md").write_text("SYS", encoding="utf-8")
     llm = FakeLLM(content="это не JSON")
-    orch = Orchestrator(hermes=None, llm=llm, prompts_dir=tmp_path)
+    orch = Orchestrator(llm=llm, prompts_dir=tmp_path)
     with pytest.raises(AdapterResponseError):
         await orch.run("text_generation", {}, json_output=True)
     assert llm.calls == 2  # одна повторная попытка
@@ -375,116 +237,3 @@ def test_prompt_loader_falls_back_to_orchestrator(tmp_path) -> None:
 def test_ai_result_is_dataclass() -> None:
     result = AIResult(source="llm", task_type="summarize", role="channel_analyst", content="ok")
     assert result.data is None
-
-
-# ---------------------------------------------------------------------------
-# Реальный контракт Hermes API server: POST /v1/runs {"input","instructions"}
-# ---------------------------------------------------------------------------
-
-
-async def test_hermes_run_uses_real_runs_contract() -> None:
-    calls: list[httpx.Request] = []
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(request)
-        if request.method == "POST" and request.url.path == "/v1/runs":
-            return _json_response({"run_id": "run-9", "status": "queued"}, status=202)
-        return httpx.Response(404)
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://hermes")
-    adapter = HttpHermesAdapter("http://hermes", api_key="secret", client=client)
-
-    result = await adapter.run_task(
-        "text_generation",
-        {"prompt": "напиши пост"},
-        {"role": "post_writer", "system_prompt": "SYSTEM RULES"},
-        30,
-    )
-
-    assert result.run_id == "run-9"
-    assert result.status == "queued"
-    assert len(calls) == 1
-    body = json.loads(calls[0].content)
-    assert set(body) <= {"input", "instructions"}
-    assert isinstance(body["input"], str)
-    assert "text_generation" in body["input"] and "напиши пост" in body["input"]
-    assert body["instructions"] == "SYSTEM RULES"
-    await client.aclose()
-
-
-async def test_hermes_run_wraps_string_output() -> None:
-    async def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET" and request.url.path == "/v1/runs/run-1":
-            return _json_response(
-                {
-                    "run_id": "run-1",
-                    "status": "completed",
-                    "output": "Done.",
-                    "usage": {"total_tokens": 5},
-                }
-            )
-        return httpx.Response(404)
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://hermes")
-    adapter = HttpHermesAdapter("http://hermes", api_key="secret", client=client)
-
-    result = await adapter.get_run("run-1")
-
-    assert result.status == "completed"
-    assert result.output == {"content": "Done."}
-    assert result.usage == {"total_tokens": 5}
-    await client.aclose()
-
-
-async def test_hermes_auth_error_is_reported_honestly() -> None:
-    async def handler(request: httpx.Request) -> httpx.Response:
-        return _json_response({"error": {"message": "Invalid gateway API key"}}, status=401)
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://hermes")
-    adapter = HttpHermesAdapter("http://hermes", api_key="bad", client=client)
-
-    health = await adapter.health_check()
-    assert health.ok is False
-    assert health.status == "unauthorized"
-
-    with pytest.raises(AdapterAuthError):
-        await adapter.run_task("text_generation", {}, {}, 5)
-    await client.aclose()
-
-
-async def test_hermes_health_protocol_error() -> None:
-    async def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"<html>oops</html>")
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://hermes")
-    adapter = HttpHermesAdapter("http://hermes", api_key="k", client=client)
-
-    health = await adapter.health_check()
-    assert health.ok is False
-    assert health.status == "protocol_error"
-    await client.aclose()
-
-
-async def test_hermes_base_url_keeps_profile_prefix() -> None:
-    seen: list[str] = []
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(str(request.url))
-        if request.url.path.endswith("/health"):
-            return _json_response({"status": "ok"})
-        if request.url.path.endswith("/v1/runs"):
-            return _json_response({"run_id": "r1", "status": "queued"}, status=202)
-        return httpx.Response(404)
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    adapter = HttpHermesAdapter("http://hermes:8642/p/manu", api_key="secret", client=client)
-
-    health = await adapter.health_check()
-    assert health.ok is True
-    await adapter.run_task("text_generation", {}, {}, 5)
-
-    assert seen == [
-        "http://hermes:8642/p/manu/health",
-        "http://hermes:8642/p/manu/v1/runs",
-    ]
-    await client.aclose()

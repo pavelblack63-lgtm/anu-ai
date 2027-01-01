@@ -8,7 +8,6 @@ import {
   RefreshCw,
   Send,
 } from "lucide-react";
-import { useState } from "react";
 
 import {
   ErrorState,
@@ -31,7 +30,7 @@ import type { AnalyticsOverview, HealthDetailed } from "@/types";
 
 const COMPONENT_LABELS: Record<string, string> = {
   database: "База данных",
-  hermes: "Hermes",
+  codex: "Codex",
   telegram_bot: "Telegram-бот",
   publisher: "Публикатор",
   llm: "LLM",
@@ -54,7 +53,6 @@ function duration(seconds: number | null): string {
 }
 
 export function AnalyticsPage() {
-  const [probeHermes, setProbeHermes] = useState(false);
 
   const overview = useQuery({
     queryKey: ["analytics-overview"],
@@ -62,11 +60,8 @@ export function AnalyticsPage() {
   });
 
   const health = useQuery({
-    queryKey: ["health-detailed", probeHermes],
-    queryFn: () =>
-      apiRequest<HealthDetailed>("/health/detailed", {
-        params: { probe_hermes: probeHermes },
-      }),
+    queryKey: ["health-detailed"],
+    queryFn: () => apiRequest<HealthDetailed>("/health/detailed"),
   });
 
   if (overview.isLoading) return <LoadingState />;
@@ -232,14 +227,8 @@ export function AnalyticsPage() {
               Мониторинг всех сервисов и очередей MANU AI по всем каналам.
             </CardDescription>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setProbeHermes(true)}
-            disabled={health.isFetching}
-          >
-            <Activity className="h-4 w-4" />
-            {probeHermes ? "Опросить Hermes" : "Проверить Hermes"}
+          <Button variant="outline" size="sm" onClick={() => health.refetch()} disabled={health.isFetching}>
+            <Activity className="h-4 w-4" /> Обновить
           </Button>
         </CardHeader>
         <CardContent className="space-y-3">

@@ -2,68 +2,29 @@
 
 Документ описывает реализованный AI-слой MANU AI: адаптеры, оркестратор,
 роли, LLM-классификацию, генератор идей и базу знаний с эмбеддингами.
-Этап завершён в части **кода и тестов**; живые вызовы Hermes/LLM не проверены,
-потому что нет ни VPS с Hermes (B1/B2), ни API-ключей (B5). Это ограничение
 зафиксировано ниже и не маскируется заглушками.
 
 ## 1. Что реализовано
 
 | Компонент | Файл | Назначение |
 |-----------|------|-----------|
-| `HermesAdapter` (Protocol) | `app/adapters/hermes/base.py` | контракт интеграции (ADR-002) |
-| `HttpHermesAdapter` | `app/adapters/hermes/http_adapter.py` | HTTP API server, `Idempotency-Key` |
 | `LLMAdapter` (Protocol) | `app/adapters/llm/base.py` | провайдер-агностичный контракт |
 | `OpenAICompatibleAdapter` | `app/adapters/llm/openai_compatible.py` | OpenAI/OpenRouter/свой endpoint |
 | Ошибки адаптеров | `app/adapters/errors.py` | единая иерархия |
 | Роли и маршрутизация | `app/agents/roles.py` | 11 ролей, `TASK_ROLE`, ADR-006 |
-| `Orchestrator` | `app/agents/orchestrator.py` | Hermes → fallback LLM, JSON-разбор |
 | Промпты ролей | `prompts/<role>/system.md` | канонический и единственный источник инструкций роли (плоские копии `prompts/*.md` удалены на этапе 8 аудита) |
 | LLM-классификация | `app/services/channel_analysis.py` | `classify_messages_llm` |
 | Генератор идей | `app/services/idea_generator.py` | идеи на истории канала |
 | База знаний | `app/services/knowledge.py` | чанки, эмбеддинги, cosine-поиск |
-| REST API | `app/api/routes/{hermes,agents,knowledge}.py` + `/analysis/*` | эндпоинты |
 | Схемы | `app/schemas/ai.py` | контракты ответов |
 
 ## 2. Контракты
 
-### Hermes (по документации, docs/00-AUDIT.md §5)
+MANU запускает редакционные задачи через `POST /api/v1/agents/run`. Приложение передаёт ограниченный контекст локальному Codex CLI через Unix-сокет. Для структурированных операций Codex возвращает JSON, который MANU валидирует.
 
-| Метод адаптера | HTTP |
-|----------------|------|
-| `health_check()` | `GET /health` |
-| `get_capabilities()` | `GET /v1/capabilities` |
-| `run_task(...)` | `POST /v1/runs` + `Idempotency-Key` |
-| `get_run(id)` | `GET /v1/runs/{id}` |
-| `cancel_task(id)` | `POST /v1/runs/{id}/stop` |
+## 3. Провайдеры
 
-Адаптер не выдумывает эндпоинты: используется только то, что зафиксировано
-в аудите. `Idempotency-Key` передаётся всегда (свой или сгенерированный),
-защищая от дублей задач (§6.12, §17).
-
-### LLM (OpenAI-compatible)
-
-| Метод адаптера | HTTP |
-|----------------|------|
-| `chat(...)` | `POST /chat/completions` |
-| `embed(...)` | `POST /embeddings` |
-| `health_check()` | `GET /models` |
-
-Работает с OpenAI, OpenRouter и любым совместимым endpoint'ом. Приложение
-не привязано к одному поставщику: активный провайдер задаётся через
-`LLM_BASE_URL` / `LLM_API_KEY`.
-
-## 3. Политика fallback (ADR-006)
-
-`Orchestrator.run(task_type, ...)`:
-
-1. Hermes включён и доступен → задача уходит в Hermes.
-2. Hermes недоступен/ошибся, а `task_type` входит в
-   `ALLOWED_WITHOUT_HERMES` (`text_generation`, `classification`,
-   `embedding`, `summarize`) → прямой LLM.
-3. Иначе → `AIUnavailable` (HTTP 503).
-
-`research`, `fact_check`, `idea_generation`, `b2b_analysis`, `visual_concept`
-и др. **требуют Hermes** — без него возвращается 503, а не выдуманный ответ.
+Прямой языковой провайдер можно настроить отдельно для разработки и эмбеддингов. Для редактирования изображения из дашборда требуется провайдер изображений. Из интерактивного Codex сгенерированный файл можно сохранить в медиатеку MANU.
 
 ## 4. Роли и промпты
 
@@ -124,9 +85,6 @@
 
 | Метод | Путь | Назначение |
 |-------|------|-----------|
-| GET | `/api/v1/hermes/health` | состояние Hermes (200 даже при недоступности, `ok=false`) |
-| GET | `/api/v1/hermes/capabilities` | возможности Hermes (503, если недоступен) |
-| GET | `/api/v1/agents/roles` | роли и право работы без Hermes |
 | POST | `/api/v1/agents/run` | выполнить AI-задачу |
 | POST | `/api/v1/analysis/classify-llm` | LLM-классификация |
 | POST | `/api/v1/analysis/ideas/generate` | генерация идей |
@@ -147,26 +105,17 @@ LLM_API_KEY=...
 LLM_MODEL_TEXT=gpt-4o-mini
 LLM_MODEL_EMBEDDING=text-embedding-3-small
 
-# Hermes API server на хосте: host.docker.internal -> 172.17.0.1 (docker0),
-# маршрут профиля manu в multiplex-слушателе Hermes
-HERMES_BASE_URL=http://host.docker.internal:8642/p/manu
-HERMES_API_KEY=...
-HERMES_ENABLED=true
 ```
 
 ## 10. Тестирование
 
 Новые тесты (35):
 
-* `tests/test_adapters.py` — Hermes и LLM на `httpx.MockTransport`:
   health/capabilities/run/get/cancel, `Idempotency-Key`, `Authorization`,
   таймауты, не-JSON, ошибки без утечки ключа, `response_format=json`,
-  эмбеддинги и несовпадение размеров; Orchestrator: приоритет Hermes,
-  fallback, запрет research без Hermes, повтор JSON, парсер;
 * `tests/test_services_ai.py` — генератор идей (фильтрация URL/невалидных,
   привязка к рубрике/сегменту), чанкинг, ингест с/без LLM, размерность,
   порядок cosine-поиска;
-* `tests/test_ai_api.py` — роли, `/agents/run`, Hermes health/capabilities,
   `classify-llm` (успех, 503 без AI, 404), `ideas/generate`, knowledge
   ingest/search, 503 без LLM.
 
@@ -175,12 +124,9 @@ HERMES_ENABLED=true
 
 ## 11. Ограничения и следующий шаг
 
-* Живые Hermes/LLM не вызывались: нет VPS (B1/B2) и ключей (B5).
   Адаптеры проверены на mock-транспорте; реальные вызовы будут проверены
   при развёртывании/получении ключей.
-* Hermes-задачи с `unattended_mode: deny` потребуют `POST /v1/runs/{id}/approval`
-  — это Этап 8/9, эндпоинт MANU пока не реализует approval-поток Hermes.
-* Стриминг SSE (`/v1/runs/{id}/events`) не используется: реализован polling
-  `GET /v1/runs/{id}` с таймаутом. Стриминг — оптимизация следующего шага.
 * RAG-поиск есть, но массовая индексация архива и генерация постов с
   цитированием источников — Этап 5.5/6.
+
+Редакционные задачи выполняет Codex. Текущая конфигурация описана в ADR-007 и инструкции для службы Codex.

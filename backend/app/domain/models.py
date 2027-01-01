@@ -438,7 +438,7 @@ class MessageTheme(Base):
 # =====================================================================
 # База знаний MANU AI (Этап 4)
 #
-# Собственное хранилище знаний — не память Hermes (§8).
+# Собственное хранилище знаний (§8).
 # Каждый фрагмент знания содержит источник и метаданные.
 # =====================================================================
 
@@ -1039,7 +1039,7 @@ class ModelConfig(Base, TimestampMixin):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
-    # openai | anthropic | gemini | openrouter | hermes | custom
+    # openai | anthropic | gemini | openrouter | custom
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     model: Mapped[str] = mapped_column(String(128), nullable=False)
     base_url: Mapped[str | None] = mapped_column(String(512))

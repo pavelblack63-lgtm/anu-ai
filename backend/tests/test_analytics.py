@@ -209,7 +209,7 @@ async def test_health_detailed_empty(api_client) -> None:
     components = body["components"]
     assert set(components) == {
         "database",
-        "hermes",
+        "codex",
         "telegram_bot",
         "publisher",
         "llm",
@@ -217,7 +217,7 @@ async def test_health_detailed_empty(api_client) -> None:
     }
     assert components["database"]["status"] == "ok"
     assert components["database"]["latency_ms"] >= 0
-    assert components["hermes"]["status"] in {"configured", "disabled"}
+    assert components["codex"]["status"] in {"configured", "unavailable"}
     assert body["jobs"] == {
         "needs_review": 0, "sending": 0, "outbox_needs_review": 0, "outbox_failed": 0,
     }

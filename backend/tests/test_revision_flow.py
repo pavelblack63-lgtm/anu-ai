@@ -27,6 +27,7 @@ from app.services.revisions import RevisionReworkService
 
 
 class FakeRunner:
+    llm = None
     """Дублёр Orchestrator/LLM: возвращает заданный JSON или ошибку."""
 
     def __init__(self, data: dict | None = None, error: Exception | None = None) -> None:

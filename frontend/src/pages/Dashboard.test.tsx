@@ -40,7 +40,7 @@ function renderDashboard(
 }
 
 describe("Dashboard", () => {
-  const base = { database: "ok", hermes_enabled: true, auth_required: true };
+  const base = { database: "ok", codex_configured: true, auth_required: true };
 
   it("открывает рубрики по ID из сводки, даже если другой канал добавлен первым", () => {
     const html = renderDashboard({ ...base, llm_configured: false }, {

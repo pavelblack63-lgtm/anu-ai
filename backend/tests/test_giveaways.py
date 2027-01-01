@@ -85,7 +85,7 @@ async def test_generate_and_weekly_retry(db_session, campaign, monkeypatch):
     channel, _, _ = campaign
     runner = AsyncMock()
     runner.run.return_value = AIResult(
-        "hermes", "text_generation", "post_writer", "", data={"variants": TEMPLATES}
+        "codex", "text_generation", "post_writer", "", data={"variants": TEMPLATES}
     )
     monkeypatch.setattr(
         "app.services.ai_runtime.build_orchestrator", AsyncMock(return_value=runner)
@@ -95,7 +95,7 @@ async def test_generate_and_weekly_retry(db_session, campaign, monkeypatch):
     assert (await _weekly_giveaways())["status"] == "exists"
     assert runner.run.await_count == 1
     batch = await generate_week(db_session, channel.id, None)
-    assert batch.source == "hermes" and len(batch.variants) == 3
+    assert batch.source == "codex" and len(batch.variants) == 3
     assert not batch.announcement_id
     assert not await db_session.scalar(select(Post.id))
 
@@ -393,7 +393,7 @@ async def test_real_orchestrator_uses_giveaway_schema(db_session, campaign):
     channel, _, _ = campaign
     llm = AsyncMock(spec=LLMAdapter)
     llm.chat.return_value = LLMChatResult(json.dumps({"variants": TEMPLATES}), "test-model")
-    runner = Orchestrator(hermes=None, llm=llm, prompts_dir=prompts_dir())
+    runner = Orchestrator(llm=llm, prompts_dir=prompts_dir())
     batch = await generate_week(db_session, channel.id, runner)
     system, user = llm.chat.call_args.args[0]
     assert "giveaway_proposals" in system["content"]

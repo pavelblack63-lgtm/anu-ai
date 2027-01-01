@@ -1,1 +1,1 @@
-"""Адаптеры внешних систем (Hermes, LLM, в будущем — search/storage)."""
+"""Адаптеры внешних систем (Codex, LLM, в будущем — search/storage)."""

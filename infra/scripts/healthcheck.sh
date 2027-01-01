@@ -9,7 +9,7 @@ curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null
 
 if [[ -n "${TOKEN}" ]]; then
   curl -fsS -H "Authorization: Bearer ${TOKEN}" \
-    "${BASE_URL}/api/v1/health/detailed?probe_hermes=true" >/dev/null
+    "${BASE_URL}/api/v1/health/detailed" >/dev/null
 fi
 
 echo "ok: ${BASE_URL}"

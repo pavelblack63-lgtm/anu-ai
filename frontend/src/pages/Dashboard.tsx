@@ -21,7 +21,7 @@ import { ErrorState, LoadingState } from "@/components/shared";
 import { apiRequest } from "@/lib/api";
 import { formatDate, formatNumber } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
-import type { AnalysisReport, DashboardSummary, HermesHealth } from "@/types";
+import type { AnalysisReport, DashboardSummary } from "@/types";
 
 const importLabels: Record<string, string> = {
   completed: "Завершён",
@@ -67,12 +67,6 @@ function Stat({
 
 function Details({ data }: { data: DashboardSummary }) {
   const { status, analysis, channel, import_stats: stats } = data;
-  const hermes = useQuery({
-    queryKey: ["hermes-health"],
-    queryFn: () => apiRequest<HermesHealth>("/hermes/health"),
-    retry: false,
-    refetchInterval: 30_000,
-  });
   return (
     <>
       <div className="studio-details">
@@ -132,14 +126,8 @@ function Details({ data }: { data: DashboardSummary }) {
               <dd>{status.database === "ok" ? "Доступна" : status.database}</dd>
             </div>
             <div>
-              <dt>Hermes</dt>
-              <dd>
-                {hermes.isLoading
-                  ? "Проверка…"
-                  : hermes.data?.ok
-                    ? "Доступен"
-                    : hermes.data?.status || "Недоступен"}
-              </dd>
+              <dt>Codex</dt>
+              <dd>{status.codex_configured ? "Подключён" : "Ожидает подключения"}</dd>
             </div>
             <div>
               <dt>Авторизация</dt>

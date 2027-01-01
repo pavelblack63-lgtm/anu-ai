@@ -56,7 +56,7 @@ class AuditLogOut(BaseModel):
 class PublicSettingsOut(BaseModel):
     environment: str
     auth_required: bool
-    hermes_enabled: bool
+    codex_configured: bool
     llm_configured: bool
     image_search_configured: bool
     image_generation_configured: bool

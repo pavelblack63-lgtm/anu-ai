@@ -198,7 +198,7 @@ async def test_public_settings_shape(api_client) -> None:
     assert set(body) == {
         "environment",
         "auth_required",
-        "hermes_enabled",
+        "codex_configured",
         "llm_configured",
         "image_search_configured",
         "image_generation_configured",

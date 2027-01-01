@@ -28,7 +28,6 @@ const PROVIDERS = [
   { value: "gemini", label: "Google Gemini" },
   { value: "openrouter", label: "OpenRouter" },
   { value: "custom", label: "Свой endpoint (OpenAI-совместимый)" },
-  { value: "hermes", label: "Hermes" },
 ];
 
 const PURPOSES = [
@@ -362,7 +361,7 @@ export function AiProvidersCard() {
               />
             </div>
             <div className="space-y-1">
-              <Label>base_url (для custom/hermes)</Label>
+              <Label>base_url (для custom)</Label>
               <Input
                 value={llm.base_url}
                 placeholder="https://api.example.com/v1"

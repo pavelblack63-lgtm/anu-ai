@@ -16,7 +16,6 @@
 | `/channels` | 3 |
 | `/dashboard` | 1 |
 | `/health` | 4 |
-| `/hermes` | 2 |
 | `/import` | 4 |
 | `/knowledge` | 3 |
 | `/media` | 7 |
@@ -112,13 +111,6 @@
 | GET | `/api/v1/health/detailed` | Расширенный мониторинг |
 | GET | `/api/v1/health/live` | Liveness probe |
 | GET | `/api/v1/health/ready` | Readiness probe |
-
-## /api/v1/hermes
-
-| Метод | Путь | Описание |
-| --- | --- | --- |
-| GET | `/api/v1/hermes/capabilities` | Возможности установленной версии Hermes |
-| GET | `/api/v1/hermes/health` | Состояние Hermes |
 
 ## /api/v1/import
 

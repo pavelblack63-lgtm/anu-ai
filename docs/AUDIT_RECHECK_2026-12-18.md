@@ -1,3 +1,5 @@
+> Исторический отчёт. Текущий запуск описан в инструкции по развёртыванию и ADR-007.
+
 # Повторная проверка по AUDIT_AND_FIX.md — 2026-12-18
 
 **HEAD:** `46919d5` (ветка `master`, рабочее дерево чистое, `origin/master` синхронизирован).
@@ -8,9 +10,9 @@ PostgreSQL 18 + pgvector в `backend/.venv`, frontend — Node 22 / vitest.
 
 | # | Критерий | Статус | Доказательство |
 | --- | --- | --- | --- |
-| 1 | MANU корректно определяет доступность Hermes | PASS | `/api/v1/hermes/health` → `{"ok": true, "status": "ok"}`; адаптер различает `ok`, `unreachable`, `timeout`, `unauthorized`, `protocol_error`, `not_configured` — `tests/test_adapters.py`, `tests/test_hermes_network_contract.py` |
-| 2 | Hermes API не открыт в публичный интернет | PASS | `ss -ltnp`: Hermes слушает `172.17.0.1:8642` (docker0), не `0.0.0.0`; все порты MANU опубликованы как `127.0.0.1:*` (`docker ps`); `test_hermes_api_not_published_publicly_anywhere` |
-| 3 | Hermes не получает Telegram publish token | PASS | адаптер передаёт только `input`/`instructions` + `Idempotency-Key`; `test_publish_token_not_used_in_hermes_path`; токены ботов — только в `.env`/БД MANU |
+| 1 | MANU корректно определяет доступность старый AI-исполнитель | PASS | `/api/v1/старый AI-исполнитель/health` → `{"ok": true, "status": "ok"}`; адаптер различает `ok`, `unreachable`, `timeout`, `unauthorized`, `protocol_error`, `not_configured` — `tests/test_adapters.py`, `tests/test_старый AI-исполнитель_network_contract.py` |
+| 2 | старый AI-исполнитель API не открыт в публичный интернет | PASS | `ss -ltnp`: старый AI-исполнитель слушает `172.17.0.1:8642` (docker0), не `0.0.0.0`; все порты MANU опубликованы как `127.0.0.1:*` (`docker ps`); `test_старый AI-исполнитель_api_not_published_publicly_anywhere` |
+| 3 | старый AI-исполнитель не получает Telegram publish token | PASS | адаптер передаёт только `input`/`instructions` + `Idempotency-Key`; `test_publish_token_not_used_in_старый AI-исполнитель_path`; токены ботов — только в `.env`/БД MANU |
 | 4 | Ручная и фоновая публикация используют единый runtime-источник настроек | PASS | `routes/publishing.py:_service`, `workers/tasks.py:_publish_due_posts`, `/settings/public`, `/health` читают `AppSettingsService.publishing()` (БД → `.env`); `tests/test_publishing_settings_source.py` (7 тестов: канал из БД, смена канала, отсутствие токена/канала, секрет не течёт в API) |
 | 5 | `publishing_enabled` проверяется во всех путях фактической отправки | PASS | guard в `PublishingService.publish()` в момент выполнения + проверка `resolved.ready` в воркере до вызова сервиса; `tests/test_publishing_enabled_guard.py` (7 тестов, включая «флаг выключен после enqueue» и «ошибка Telegram ≠ published»). Примечание: сам флаг — только ENV (`settings.publishing_enabled`), DB-переключателя нет; `AppSettingsService` отдаёт то же значение, расхождения источников нет |
 | 6 | Неодобренный или изменённый после approval пост не публикуется | PASS | `PostService.assert_publishable()` (approval + `content_hash`) вызывается внутри `publish()` непосредственно перед отправкой; идемпотентность по `(post_id, content_hash)`; `tests/test_publishing_service.py`, `tests/test_posts.py`, `tests/test_e2e_flow.py` |
@@ -33,7 +35,7 @@ PostgreSQL 18 + pgvector в `backend/.venv`, frontend — Node 22 / vitest.
 | Этап | Статус | Подтверждение на HEAD |
 | --- | --- | --- |
 | 0. Baseline | PASS | `docs/AUDIT_FIX_REPORT.md` (ветка, SHA, команды, исходные падения) |
-| 1. MANU ↔ Hermes | PASS | адаптер под реальный контракт `/v1/runs`, `extra_hosts: host-gateway`, `HERMES_BASE_URL=…/p/manu`, статусы честные, `test_adapters.py` + `test_hermes_network_contract.py` |
+| 1. MANU ↔ старый AI-исполнитель | PASS | адаптер под реальный контракт `/v1/runs`, `extra_hosts: host-gateway`, `старый AI-исполнитель_BASE_URL=…/p/manu`, статусы честные, `test_adapters.py` + `test_старый AI-исполнитель_network_contract.py` |
 | 2. Единый источник настроек | PASS | `AppSettingsService.publishing()` во всех потребителях, `test_publishing_settings_source.py` |
 | 3. `publishing_enabled` в фоне | PASS | guard в `PublishingService.publish()` + `resolved.ready` в воркере, `test_publishing_enabled_guard.py` |
 | 4. Диагностические endpoints | PASS | `require_owner` на обоих, `test_diagnostic_endpoints_auth.py` |
@@ -43,7 +45,7 @@ PostgreSQL 18 + pgvector в `backend/.venv`, frontend — Node 22 / vitest.
 | 8. Канонические prompts | PASS | 11 ролей → `prompts/<role>/system.md`, `test_prompts.py` |
 | 9. Документация архива | PASS | `docs/TELEGRAM_ARCHIVE.md`, `test_import_sample_archive.py` |
 | 10. CI и GAP-ANALYSIS | PASS | `.github/workflows/ci.yml`, зелёный прогон 50288391815 на `0dfe1c5`; GAP актуализирован |
-| 11. Сквозная регрессия | PASS | A — `test_auth.py` + живой login/logout; B — `test_notification_outbox.py`, `test_posts.py`; C — живая публикация `t.me/manustylist/3313` + `test_e2e_flow.py`; D — `test_worker_skips_due_posts_when_flag_off`; E — `test_adapters.py` + живой `/hermes/health`; F — `test_rate_limit.py` (включая окно восстановления) |
+| 11. Сквозная регрессия | PASS | A — `test_auth.py` + живой login/logout; B — `test_notification_outbox.py`, `test_posts.py`; C — живая публикация `t.me/manustylist/3313` + `test_e2e_flow.py`; D — `test_worker_skips_due_posts_when_flag_off`; E — `test_adapters.py` + живой `/старый AI-исполнитель/health`; F — `test_rate_limit.py` (включая окно восстановления) |
 
 ## Что сделано в ходе этой перепроверки
 

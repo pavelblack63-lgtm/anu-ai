@@ -12,8 +12,6 @@
 | --- | --- | --- |
 | Аудит окружения | ✅ выполнен | — |
 | Аудит VPS | ⏸ **не выполнен** | **B1: нет доступа к VPS** |
-| Изучение Hermes | ✅ выполнено | — |
-| Установка Hermes | ⏸ не начата | B1 |
 | MANU Foundation | ⏸ не начата | B1 |
 | Публикация | ⏸ не начата | B1, B3, B4 |
 
@@ -38,7 +36,6 @@
 
 | Ресурс | Минимум | Рекомендация |
 | --- | --- | --- |
-| RAM | 4 GB | **8 GB** (PG + Redis + backend + worker + Hermes) |
 | Disk | 20 GB | 40 GB (медиа 262 MB + образы + бэкапы) |
 | CPU | 2 | 4 |
 | ОС | Ubuntu 24.04 LTS | — |
@@ -93,7 +90,6 @@ VPS (Ubuntu 24.04)
 ├── Caddy (:80/:443)  ── TLS, rate limit, basic auth
 │       │
 │       ├── manu.example.com ──► backend:8000
-│       └── (опц.) hermes     ──► только через SSH-туннель
 │
 ├── Docker Compose-стек MANU
 │   ├── postgres:16 + pgvector   (:5432, внутр. сеть)
@@ -104,13 +100,9 @@ VPS (Ubuntu 24.04)
 │   ├── frontend  (Vite/nginx)   (:3000, внутр.)
 │   └── telegram_bot (Approval Bot)
 │
-├── Docker Compose Hermes (ОТДЕЛЬНЫЙ файл, ОТДЕЛЬНАЯ сеть)
-│   └── hermes (профиль "manu", :8642 на 127.0.0.1)
 │
-└── volume: ~/.hermes, pgdata, redis-data, manu-media, backups
 ```
 
-**Два Compose-файла, две сети** — чтобы изоляция Hermes была архитектурной (ADR-001).
 
 ---
 
@@ -119,26 +111,14 @@ VPS (Ubuntu 24.04)
 ### Этап 0 — Аудит и проектирование ✅
 - [x] Аудит окружения
 - [x] Аудит VPS — чек-лист (⏸ ждёт доступа)
-- [x] Изучение Hermes
 - [x] Архитектура
-- [x] ADR-001…006
+- [x] ADR-003…007
 - [x] План безопасности
 - [x] План развёртывания
 
-### Этап 1 — Hermes
-1. Доступ к VPS → выполнить аудит (§2)
-2. Создать пользователя `hermes` (не root)
-3. Установить Docker + Compose (если нет)
-4. Развернуть Hermes в Docker (отдельный Compose, отдельная сеть)
-5. Создать профиль `manu`, свой `.env`
-6. Настроить LLM-провайдера — `hermes model`
-7. Включить API server, задать `API_SERVER_KEY`
-8. Проверить: `health`, `capabilities`, `POST /v1/runs`
-9. Настроить изоляцию: `approvals`, egress allowlist, монтирования
-10. **Зафиксировать версию** в §7 настоящего файла
-11. Настроить backup `~/.hermes`
+### Этап 1 — Codex
 
-**Критерий:** `POST /v1/runs` возвращает `run_id`, задача завершается, `Idempotency-Key` работает. Hermes **не** имеет доступа к токену публикации и БД MANU.
+Разверните локальную службу по [инструкции](../infra/codex/README.md).
 
 ### Этап 2 — MANU Foundation
 1. `docker compose up` для postgres, redis, backend, frontend
@@ -165,7 +145,6 @@ VPS (Ubuntu 24.04)
 Темы → рубрикатор → сегменты → Brand Voice Profile → аналитика → база знаний → RAG.
 
 ### Этап 5 — AI и генерация
-HermesAdapter → LLM adapters → Orchestrator → роли → генератор идей/постов → research → fact-check.
 
 ### Этап 6 — Медиа
 Image Engine → поиск → генерация → медиатека → лицензии.
@@ -206,8 +185,6 @@ docker exec manu-postgres pg_dump -U manu -Fc manu > data/backups/manu-$(date +%
 # 2. Медиа
 tar czf data/backups/media-$(date +%F).tar.gz data/media/
 
-# 3. Hermes (~/.hermes) — отдельно
-hermes backup   # согласно документации Hermes
 
 # 4. .env (вне Git, шифрование по необходимости)
 ```
@@ -226,7 +203,6 @@ hermes backup   # согласно документации Hermes
 | PostgreSQL | 16 (закрепить) | — |
 | pgvector | _заполнить_ | — |
 | Redis | 7 (закрепить) | — |
-| **Hermes Agent** | **_заполнить_** | — |
 | Python | 3.12+ (backend) | — |
 | Node | 22 (frontend) | — |
 
@@ -246,9 +222,6 @@ docker compose exec backend alembic upgrade head
 docker compose ps
 curl -f http://localhost:8000/health
 
-# Hermes — отдельно
-hermes update
-# сверить /v1/capabilities с HermesAdapter
 ```
 
 ---
@@ -257,18 +230,11 @@ hermes update
 
 - [ ] Секретов в Git нет (`git log -p | grep -i "api_key"` пусто)
 - [ ] `.env` в `.gitignore`
-- [ ] `API_SERVER_KEY` задан и не дефолтный
-- [ ] Hermes слушает только `127.0.0.1`
 - [ ] Caddy требует HTTPS
 - [ ] Rate limiting включён
 - [ ] PostgreSQL не наружу (только внутренняя сеть)
 - [ ] Redis не наружу
-- [ ] Docker socket не смонтирован в Hermes
-- [ ] `.env` MANU не смонтирован в Hermes
-- [ ] Токен публикации отсутствует у Hermes ✅
 - [ ] `approvals.unattended_mode: deny`
-- [ ] `approvals.deny` настроен
-- [ ] Egress allowlist Hermes настроен
 - [ ] RBAC работает, только OWNER может одобрять
 - [ ] Backup выполняется, восстановление проверено
 - [ ] Все тесты §17 проходят
@@ -277,8 +243,6 @@ hermes update
 
 ## 10. Критерии готовности (§21)
 
-- [ ] Hermes установлен и работает
-- [ ] Hermes изолирован от других проектов
 - [ ] MANU запускается через Docker Compose
 - [ ] Web Dashboard доступен
 - [ ] Авторизация работает
@@ -315,7 +279,6 @@ Caddyfile.
 ```
 Интернет
   │
-  ├── manu-stilist.duckdns.org ──► 127.0.0.1:9119  (Hermes chat UI, существующий сервис)
   │
   └── app.manu-stilist.duckdns.org ──► 127.0.0.1:3000  (frontend-контейнер MANU)
                                             │
@@ -328,7 +291,6 @@ Caddyfile.
 | Vhost | `/etc/nginx/sites-available/manu-app` → symlink в `sites-enabled` |
 | Сертификат | Let's Encrypt, `/etc/letsencrypt/live/app.manu-stilist.duckdns.org/` |
 | Продление | `certbot.timer` (systemd), продление тем же nginx-плагином |
-| Апекс-домен | не тронут: `manu-stilist.duckdns.org` продолжает вести на Hermes |
 
 Проверка:
 
@@ -344,3 +306,5 @@ sudo openssl x509 -in /etc/letsencrypt/live/app.manu-stilist.duckdns.org/fullcha
 `admin@example.com` с ролью OWNER. До включения обязательной аутентификации панель
 доступна без логина. Перед эксплуатацией: `AUTH_REQUIRED=true`, реальный email владельца
 и смена пароля, `ENVIRONMENT=production`.
+
+Редакционные задачи выполняет Codex. Текущая конфигурация описана в ADR-007 и инструкции для службы Codex.

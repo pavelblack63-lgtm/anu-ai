@@ -13,12 +13,11 @@
 ## Архитектура
 
 ```
-Hermes Agent  — интеллектуальное ядро, исполнитель AI-задач (отдельная система, строго изолирована)
+Codex         — редакционный исполнитель, запущенный отдельно от Docker Compose
 MANU AI       — знания бренда, бизнес-логика, UX, редакционный процесс, публикации
 ```
 
-MANU взаимодействует с Hermes **только** через `HermesAdapter` (HTTP API server).
-Hermes **не имеет доступа** к токену публикации, БД MANU и `.env` MANU — гарантировано архитектурно.
+MANU запускает редакционные задачи через локальный сервис Codex. Публикация требует одобрения владельца.
 
 Подробнее: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 
@@ -28,13 +27,13 @@ Hermes **не имеет доступа** к токену публикации, 
 
 | Документ | Содержание |
 | --- | --- |
-| [`docs/00-AUDIT.md`](docs/00-AUDIT.md) | Аудит окружения, VPS, Telegram-архива, документации Hermes |
+| [`docs/00-AUDIT.md`](docs/00-AUDIT.md) | Аудит окружения, VPS, Telegram-архива |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Схемы сервисов и интеграции, структура, модель данных, изоляция, approval |
-| [`docs/HERMES_INTEGRATION.md`](docs/HERMES_INTEGRATION.md) | Установка Hermes, конфигурация профиля, HermesAdapter |
+| [Codex в MANU](infra/codex/README.md) | Установка локального сервиса Codex |
 | [`docs/TELEGRAM_ARCHIVE.md`](docs/TELEGRAM_ARCHIVE.md) | Telegram-архив: формат, получение, импорт, ошибки |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Аудит VPS, последовательность развёртывания, backup, чек-листы |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | Модель безопасности |
-| [`docs/adr/`](docs/adr/) | ADR-001…006 — принятые архитектурные решения |
+| [`docs/adr/`](docs/adr/) | ADR-003…007 — принятые архитектурные решения |
 | [`docs/DATABASE.md`](docs/DATABASE.md) | Структура PostgreSQL (22 таблицы, из живой БД) |
 | [`docs/API.md`](docs/API.md) | REST API (из OpenAPI) |
 | [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) | Руководство пользователя и эксплуатация |
@@ -69,7 +68,7 @@ Hermes **не имеет доступа** к токену публикации, 
 **Задачи:** Celery + beat
 **Frontend:** React, TypeScript, Vite, Tailwind, shadcn/ui, TanStack Query, Zustand, TipTap
 **Инфра:** Ubuntu 24.04, Docker, Docker Compose, Caddy
-**AI:** Hermes Agent + адаптеры LLM (OpenAI, Anthropic, Gemini, OpenRouter, custom)
+**AI:** Codex CLI + отдельные адаптеры провайдеров (OpenAI, Anthropic, Gemini, OpenRouter, custom)
 
 ---
 
@@ -128,9 +127,8 @@ docker compose --profile bot up -d        # бот согласования (н�
 | --- | --- |
 | `DATABASE_URL` | `.env` MANU |
 | `TELEGRAM_BOT_TOKEN` (Approval Bot) | `.env` MANU |
-| `TELEGRAM_CHANNEL_TOKEN` (публикация) | `.env` MANU — **никогда у Hermes** |
-| `API_SERVER_KEY` (Hermes) | `.env` профиля `manu` Hermes |
-| `*_API_KEY` (LLM) | `.env` (MANU и/или Hermes) |
+| `TELEGRAM_CHANNEL_TOKEN` (публикация) | `.env` MANU |
+| `*_API_KEY` (LLM) | `.env` MANU |
 
 **Секретов в Git и в логах быть не должно.**
 

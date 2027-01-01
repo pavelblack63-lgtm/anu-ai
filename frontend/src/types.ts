@@ -192,7 +192,7 @@ export interface DashboardSummary {
   };
   status: {
     database: string;
-    hermes_enabled: boolean;
+    codex_configured: boolean;
     llm_configured: boolean;
     llm_source?: "database" | "env" | null;
     llm_model?: string | null;
@@ -203,7 +203,7 @@ export interface DashboardSummary {
 export interface PublicSettings {
   environment: string;
   auth_required: boolean;
-  hermes_enabled: boolean;
+  codex_configured: boolean;
   llm_configured: boolean;
   image_search_configured: boolean;
   image_generation_configured: boolean;
@@ -292,12 +292,6 @@ export interface HealthDetailed {
   components: Record<string, Record<string, unknown>>;
   jobs: Record<string, number>;
   attention: boolean;
-}
-
-export interface HermesHealth {
-  ok: boolean;
-  status: string;
-  detail: string | null;
 }
 
 export interface TokenResponse {
@@ -585,7 +579,6 @@ export interface ModelUsageSummary {
 export interface AgentRoleInfo {
   code: string;
   title: string;
-  allowed_without_hermes: boolean;
 }
 
 export interface ContentPlanItem {

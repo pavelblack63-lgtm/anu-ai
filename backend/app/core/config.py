@@ -129,15 +129,11 @@ class Settings(BaseSettings):
     def _optional_giveaway_channel(cls, value: Any) -> Any:
         return None if value == "" else value
 
-    # --- Hermes (ADR-002) ---
-    hermes_base_url: str = "http://127.0.0.1:8642"
-    hermes_api_key: str = ""
-    hermes_task_timeout: int = 300
-    # Пытаться использовать Hermes перед прямыми LLM-вызовами
-    hermes_enabled: bool = True
+    codex_socket: str = ""
+    codex_task_timeout: int = 100
 
     # --- LLM fallback (ADR-006) ---
-    # Пусто → провайдер не настроен; разрешённые задачи пойдут напрямую в LLM.
+    # Независимый провайдер для прямых вызовов и эмбеддингов.
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model_text: str = ""

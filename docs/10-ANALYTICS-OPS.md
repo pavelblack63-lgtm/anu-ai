@@ -9,7 +9,6 @@
 | Компонент | Файл | Назначение |
 |-----------|------|-----------|
 | Аналитика | `app/api/routes/analytics.py` | сводка публикаций/согласований/медиа |
-| Расширенный health | `app/api/routes/health.py` | БД, Hermes, бот, публикатор, LLM, диск |
 | Аудит | `app/api/routes/{posts,publishing}.py`, `approval_bot.py` | действия OWNER и Telegram |
 | Backup/restore | `infra/scripts/backup.sh`, `restore.sh`, `healthcheck.sh` | PostgreSQL + медиа |
 | UI | `frontend/src/pages/Analytics.tsx` | дашборд метрик и мониторинга |
@@ -58,7 +57,6 @@ Dashboard, «Аналитика», «Анализ канала» и «Розыг
 `GET /api/v1/health/detailed` (авторизованные; при `AUTH_REQUIRED=true`):
 
 * `database` — статус и latency;
-* `hermes` — `configured` без опроса; `probe_hermes=true` — реальная
   проверка с таймаутом 3 с;
 * `telegram_bot`, `publisher`, `llm` — настроен/нет (без секретов);
 * `media` — путь, свободно/всего ГБ;
@@ -170,3 +168,5 @@ MANU_BASE_URL=... MANU_API_TOKEN=... infra/scripts/healthcheck.sh
 * Планировщик публикаций (Celery/beat) не подключён — Redis/Docker (B2).
 * Мониторинг не отправляет алерты; интеграция с внешним мониторингом —
   при появлении инфраструктуры.
+
+Редакционные задачи выполняет Codex. Текущая конфигурация описана в ADR-007 и инструкции для службы Codex.

@@ -80,7 +80,7 @@ export function AgentsPage() {
     <div className="space-y-6">
       <PageHeader
         title="AI Agents"
-        description="11 специализированных ролей и запуск задачи через Orchestrator (Hermes → fallback LLM)."
+        description="Специализированные роли для редакционных задач Codex."
       />
 
       {notice ? (
@@ -95,8 +95,7 @@ export function AgentsPage() {
             <Bot className="h-4 w-4" /> Запуск AI-задачи
           </CardTitle>
           <CardDescription>
-            Задачи research / b2b_analysis / fact_check и другие требуют Hermes; text_generation,
-            classification, summarize работают и через прямой LLM.
+            Codex выполняет задачи в рамках выбранной роли.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -133,7 +132,7 @@ export function AgentsPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="secondary">{result.task_type}</Badge>
                 <Badge variant="outline">роль: {result.role}</Badge>
-                <Badge variant={result.source === "hermes" ? "success" : "warning"}>
+                <Badge variant={result.source === "codex" ? "success" : "warning"}>
                   источник: {result.source}
                 </Badge>
               </div>
@@ -159,12 +158,6 @@ export function AgentsPage() {
               <div key={role.code} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
                 <span className="font-medium">{role.title}</span>
                 <code className="text-xs text-muted-foreground">{role.code}</code>
-                <Badge
-                  className="ml-auto"
-                  variant={role.allowed_without_hermes ? "success" : "outline"}
-                >
-                  {role.allowed_without_hermes ? "без Hermes" : "нужен Hermes"}
-                </Badge>
               </div>
             ))
           )}

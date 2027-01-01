@@ -83,7 +83,6 @@ POST /api/v1/publishing/jobs/{job_id}/resolve
 
 * Токен публикации (`TELEGRAM_PUBLISH_TOKEN`) — отдельный от approval-бота.
   Текущие боты: approval `@manu_stylist_bot`, publish `@manu_editor_bot`.
-* Approval-бот и Hermes не имеют доступа к публикатору: он создаётся только
   в `deps.get_telegram_publisher` и используется только `PublishingService`.
 * Токен не попадает в тексты ошибок и API.
 
@@ -142,3 +141,5 @@ PUBLISHING_ENABLED=true
   (Celery/beat — при появлении Redis, B2).
 * Этап 10: мониторинг, метрики публикаций, backup/restore, аудит
   публикаций и эксплуатационная документация.
+
+Редакционные задачи выполняет Codex. Текущая конфигурация описана в ADR-007 и инструкции для службы Codex.

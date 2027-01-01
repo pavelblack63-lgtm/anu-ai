@@ -1,4 +1,4 @@
-"""Схемы AI-слоя: Hermes, агенты, база знаний."""
+"""Схемы AI-слоя: агенты, база знаний."""
 
 from __future__ import annotations
 
@@ -9,30 +9,10 @@ from pydantic import BaseModel, Field
 
 from app.schemas.analysis import AnalysisReportOut
 
-# =====================================================================
-# Hermes
-# =====================================================================
-
-
-class HermesHealthOut(BaseModel):
-    ok: bool
-    status: str
-    detail: str | None = None
-
-
-class HermesCapabilitiesOut(BaseModel):
-    capabilities: dict[str, Any]
-
-
-# =====================================================================
-# Агенты / Orchestrator
-# =====================================================================
-
 
 class AgentRoleOut(BaseModel):
     code: str
     title: str
-    allowed_without_hermes: bool
 
 
 class AgentTaskRequest(BaseModel):

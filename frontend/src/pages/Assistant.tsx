@@ -23,7 +23,7 @@ const TASKS: Array<{ value: string; label: string; hint: string }> = [
   { value: "summarize", label: "Резюме", hint: "Channel Analyst" },
   { value: "classification", label: "Классификация", hint: "Channel Analyst" },
   { value: "idea_generation", label: "Идеи контента", hint: "Content Strategist" },
-  { value: "research", label: "Исследование", hint: "требует Hermes" },
+  { value: "research", label: "Исследование", hint: "через Codex" },
   { value: "fact_check", label: "Проверка фактов", hint: "Fact Checker" },
   { value: "quality_review", label: "Редакторская проверка", hint: "Quality Editor" },
 ];
@@ -81,7 +81,7 @@ export function AssistantPage() {
     <div className="space-y-6">
       <PageHeader
         title="AI Assistant"
-        description="Запросы уходят в MANU Orchestrator: сначала Hermes, затем — если задача разрешена — прямой LLM. Без ключей сервис честно ответит 503."
+        description="Codex готовит текст и помогает с редакционными задачами."
         actions={
           <Button
             variant="outline"

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.adapters.errors import AdapterError
 from app.agents.orchestrator import Orchestrator
-from app.agents.roles import ALLOWED_WITHOUT_HERMES, ROLE_TITLES, ROLES, TASK_ROLE
+from app.agents.roles import ROLE_TITLES, ROLES, TASK_ROLE
 from app.api.deps import get_orchestrator
 from app.api.http_errors import adapter_error_to_http
 from app.api.rate_limit import rate_limit_ai
@@ -17,14 +17,11 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 
 @router.get("/roles", response_model=list[AgentRoleOut], summary="Роли MANU AI")
 async def list_roles() -> list[AgentRoleOut]:
-    """Специализированные роли и их права на работу без Hermes."""
+    """Специализированные роли."""
     roles = [
         AgentRoleOut(
             code=role,
             title=ROLE_TITLES[role],
-            allowed_without_hermes=any(
-                TASK_ROLE.get(task) == role for task in ALLOWED_WITHOUT_HERMES
-            ),
         )
         for role in ROLES
     ]
@@ -41,7 +38,7 @@ async def run_agent_task(
     request: AgentTaskRequest,
     orchestrator: Orchestrator = Depends(get_orchestrator),
 ) -> AgentTaskOut:
-    """Выполнить задачу через Orchestrator (Hermes → fallback LLM)."""
+    """Выполнить задачу через Orchestrator (Codex)."""
     if request.task_type not in TASK_ROLE:
         raise HTTPException(
             status_code=422,

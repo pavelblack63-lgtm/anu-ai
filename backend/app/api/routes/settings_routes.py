@@ -32,6 +32,7 @@ from app.schemas.settings_providers import (
     TelegramSettingsOut,
     TelegramUpdateIn,
 )
+from app.services.ai_runtime import codex_configured
 from app.services.app_settings import (
     IMAGE_SEARCH_PROVIDERS,
     KEY_TG_BOT_USERNAME,
@@ -71,7 +72,7 @@ async def public_settings(
     return PublicSettingsOut(
         environment=settings.environment,
         auth_required=settings.auth_required,
-        hermes_enabled=settings.hermes_enabled,
+        codex_configured=codex_configured(),
         llm_configured=llm_db or bool(settings.llm_base_url and settings.llm_api_key),
         image_search_configured=search.configured,
         image_generation_configured=generation.configured,

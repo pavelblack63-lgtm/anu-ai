@@ -14,7 +14,6 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.hermes.http_adapter import HttpHermesAdapter
 from app.adapters.llm.base import LLMAdapter
 from app.adapters.llm.openai_compatible import OpenAICompatibleAdapter
 from app.adapters.media.base import ImageGenerationProvider, ImageSearchProvider
@@ -33,28 +32,6 @@ from app.core.security import (
 from app.db.session import get_session
 from app.domain.models import User
 from app.services.auth import get_user_roles
-
-
-@lru_cache(maxsize=1)
-def get_hermes_adapter() -> HttpHermesAdapter:
-    """Hermes через документированный HTTP API server."""
-    settings = get_settings()
-    return HttpHermesAdapter(
-        settings.hermes_base_url,
-        api_key=settings.hermes_api_key,
-        timeout=settings.hermes_task_timeout,
-    )
-
-
-@lru_cache(maxsize=1)
-def get_hermes_health_adapter() -> HttpHermesAdapter:
-    """Короткий таймаут для health-проб (не блокирует мониторинг)."""
-    settings = get_settings()
-    return HttpHermesAdapter(
-        settings.hermes_base_url,
-        api_key=settings.hermes_api_key,
-        timeout=3.0,
-    )
 
 
 @lru_cache(maxsize=1)
@@ -153,14 +130,6 @@ async def get_telegram_publisher(
 
 async def close_adapters() -> None:
     """Закрыть HTTP-клиенты адаптеров при остановке приложения."""
-    hermes = get_hermes_adapter()
-    await hermes.aclose()
-    get_hermes_adapter.cache_clear()
-
-    hermes_health = get_hermes_health_adapter()
-    await hermes_health.aclose()
-    get_hermes_health_adapter.cache_clear()
-
     llm = get_llm_adapter()
     if llm is not None:
         await llm.aclose()
@@ -174,9 +143,6 @@ async def close_adapters() -> None:
         await publisher.aclose()
     _TELEGRAM_PUBLISHERS.clear()
 
-    image_gen = get_image_generation_provider()
-    if image_gen is not None:
-        await image_gen.aclose()
 
 
 async def get_llm_adapter_current(
@@ -190,13 +156,12 @@ async def get_llm_adapter_current(
 
 
 def get_orchestrator(
-    hermes: HttpHermesAdapter | None = Depends(get_hermes_adapter),
     llm: LLMAdapter | None = Depends(get_llm_adapter_current),
 ) -> Orchestrator:
     """Собирает Orchestrator из текущих адаптеров и настроек."""
     from app.services.ai_runtime import make_orchestrator
 
-    return make_orchestrator(hermes=hermes, llm=llm)
+    return make_orchestrator(llm=llm)
 
 
 # =====================================================================

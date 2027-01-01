@@ -194,8 +194,6 @@ async def _weekly_giveaways() -> dict[str, Any]:
             cfg = await AppSettingsService(session).telegram()
             await session.commit()
         finally:
-            if runner.hermes:
-                await runner.hermes.aclose()
             if runner.llm:
                 await runner.llm.aclose()
     if (get_settings().telegram_bot_enabled and cfg.bot_token

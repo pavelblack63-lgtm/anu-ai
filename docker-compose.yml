@@ -12,9 +12,6 @@
 #   - persistent volumes     ✅
 #   - ЗАКРЕПЛЁННЫЕ версии    ✅ (не latest)
 #
-# ⚠️  Hermes разворачивается ОТДЕЛЬНЫМ compose-файлом в ОТДЕЛЬНОЙ сети
-#     (см. infra/docker/docker-compose.hermes.yml) — ADR-001.
-#     Здесь его НЕТ: Hermes не должен видеть БД, .env и токен публикации.
 # =====================================================================
 
 name: manu-ai
@@ -77,19 +74,16 @@ services:
     container_name: manu-backend
     restart: unless-stopped
     env_file: [.env]
+    group_add: ["${MANU_CODEX_GID:-10001}"]
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
       REDIS_URL: redis://redis:6379/0
-      # Hermes — только localhost, НЕ через общую сеть
-      HERMES_BASE_URL: http://host.docker.internal:8642/p/manu
       # Промпты ролей (post_writer и др.) лежат в репозитории, а не в образе
       PROMPTS_DIR: /app/prompts
       # Медиатека в контейнере: /app/data смонтирован из ./data
       MEDIA_ROOT: /app/data/media
-    # host.docker.internal -> IP хоста (docker0), на котором слушает Hermes API server
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
+      - ./data/codex:/run/manu-codex:ro
       - ./data:/app/data
       - ./prompts:/app/prompts:ro
     ports:
@@ -107,7 +101,6 @@ services:
       start_period: 40s
     networks:
       - manu_internal
-    # ⚠️ НЕ монтировать: docker socket, .env Hermes, ~/.hermes
 
   # -------------------------------------------------------------------
   # Celery worker — фоновые задачи (ADR-003)
@@ -122,16 +115,14 @@ services:
     restart: unless-stopped
     command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
     env_file: [.env]
+    group_add: ["${MANU_CODEX_GID:-10001}"]
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
       REDIS_URL: redis://redis:6379/0
-      HERMES_BASE_URL: http://host.docker.internal:8642/p/manu
       PROMPTS_DIR: /app/prompts
       MEDIA_ROOT: /app/data/media
-    # host.docker.internal -> IP хоста (docker0), на котором слушает Hermes API server
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
+      - ./data/codex:/run/manu-codex:ro
       - ./data:/app/data
       - ./prompts:/app/prompts:ro
     depends_on:
@@ -222,10 +213,12 @@ services:
     container_name: manu-telegram-bot
     restart: unless-stopped
     env_file: [.env]
+    group_add: ["${MANU_CODEX_GID:-10001}"]
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-manu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-manu}
       MEDIA_ROOT: /app/data/media
     volumes:
+      - ./data/codex:/run/manu-codex:ro
       - ./data:/app/data:ro
     depends_on:
       postgres:
@@ -242,6 +235,5 @@ volumes:
     driver: local
 
 networks:
-  # Внутренняя сеть MANU. Hermes сюда НЕ подключён (ADR-001).
   manu_internal:
     driver: bridge

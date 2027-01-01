@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ModelProvider = Literal["openai", "anthropic", "gemini", "openrouter", "hermes", "custom"]
+ModelProvider = Literal["openai", "anthropic", "gemini", "openrouter", "custom"]
 ModelPurpose = Literal[
     "primary",
     "text",

@@ -7,13 +7,13 @@ import shutil
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import __version__
-from app.api.deps import get_hermes_health_adapter, get_media_root, require_auth
+from app.api.deps import get_media_root, require_auth
 from app.core.config import get_settings
 from app.db.session import get_session
 from app.domain.models import NotificationOutbox, PublishJob
@@ -69,15 +69,9 @@ async def ready(session: AsyncSession = Depends(get_session)) -> JSONResponse:
     dependencies=[Depends(require_auth)],
 )
 async def detailed_health(
-    probe_hermes: bool = Query(default=False),
     session: AsyncSession = Depends(get_session),
 ) -> HealthDetailedOut:
-    """Состояние компонентов без секретов.
-
-    Hermes по умолчанию не опрашивается (probe_hermes=false), чтобы
-    мониторинг не висел на сетевом таймауте. С `probe_hermes=true`
-    используется короткий таймаут 3 секунды.
-    """
+    """Состояние компонентов без секретов."""
     settings = get_settings()
 
     started = time.perf_counter()
@@ -88,20 +82,7 @@ async def detailed_health(
         db_status = "unavailable"
     db_latency_ms = round((time.perf_counter() - started) * 1000, 1)
 
-    if not settings.hermes_enabled:
-        hermes = {"status": "disabled", "detail": "HERMES_ENABLED=false"}
-    elif not probe_hermes:
-        hermes = {
-            "status": "configured",
-            "detail": "probe_hermes=false; используйте /api/v1/hermes/health",
-        }
-    else:
-        try:
-            adapter = get_hermes_health_adapter()
-            probe = await adapter.health_check()
-            hermes = {"status": probe.status, "detail": probe.detail}
-        except Exception as exc:
-            hermes = {"status": "unreachable", "detail": str(exc)[:300]}
+    from app.services.ai_runtime import codex_configured
 
     def _disk_usage() -> dict:
         root = get_media_root()
@@ -163,7 +144,7 @@ async def detailed_health(
         version=__version__,
         components={
             "database": {"status": db_status, "latency_ms": db_latency_ms},
-            "hermes": hermes,
+            "codex": {"status": "configured" if codex_configured() else "unavailable"},
             "telegram_bot": telegram_bot,
             "publisher": publisher,
             "llm": llm,

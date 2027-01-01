@@ -1,9 +1,4 @@
-"""Сборка AI-рантайма (Orchestrator) вне HTTP-зависимостей.
-
-Один источник правил: API (`api/deps.py`), бот согласования и фоновые
-сервисы собирают оркестратор одинаково — LLM из настроек БД → `.env`,
-Hermes по `HERMES_ENABLED`.
-"""
+"""Сборка исполнителя AI-задач для API, ботов и фоновых задач."""
 
 from __future__ import annotations
 
@@ -11,7 +6,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.hermes.http_adapter import HttpHermesAdapter
+from app.adapters.codex import CodexAdapter
 from app.adapters.llm.base import LLMAdapter
 from app.adapters.llm.openai_compatible import OpenAICompatibleAdapter
 from app.adapters.llm.recording import RecordingLLMAdapter
@@ -102,33 +97,26 @@ async def resolve_llm_adapter(
     return RecordingLLMAdapter(inner, purpose=primary.purpose)
 
 
-def build_hermes_adapter() -> HttpHermesAdapter:
-    """Hermes через документированный HTTP API server."""
-    settings = get_settings()
-    return HttpHermesAdapter(
-        settings.hermes_base_url,
-        api_key=settings.hermes_api_key,
-        timeout=settings.hermes_task_timeout,
-    )
+def codex_configured() -> bool:
+    path = get_settings().codex_socket
+    return bool(path and Path(path).is_socket())
 
 
-def make_orchestrator(*, hermes: HttpHermesAdapter | None, llm: LLMAdapter | None) -> Orchestrator:
+def make_orchestrator(*, llm: LLMAdapter | None) -> Orchestrator:
     settings = get_settings()
     return Orchestrator(
-        hermes=hermes if settings.hermes_enabled else None,
+        codex=CodexAdapter(settings.codex_socket) if settings.codex_socket else None,
         llm=llm,
         prompts_dir=prompts_dir(),
-        hermes_timeout=settings.hermes_task_timeout,
+        task_timeout=settings.codex_task_timeout,
         llm_temperature=settings.llm_temperature,
         llm_max_tokens=settings.llm_max_tokens,
     )
 
 
 async def build_orchestrator(session: AsyncSession) -> Orchestrator:
-    """Оркестратор по текущим настройкам БД/.env (для бота и сервисов)."""
     llm = await resolve_llm_adapter(session, build_env_llm_adapter())
-    hermes = build_hermes_adapter()
-    return make_orchestrator(hermes=hermes, llm=llm)
+    return make_orchestrator(llm=llm)
 
 
 async def build_image_generation_provider(session: AsyncSession):

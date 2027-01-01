@@ -50,8 +50,3 @@ TASK_ROLE: dict[str, str] = {
     "brand_voice": "brand_voice_analyst",
     "orchestrate": "orchestrator",
 }
-
-# ADR-006: задачи, разрешённые без Hermes (напрямую через LLM API)
-ALLOWED_WITHOUT_HERMES: frozenset[str] = frozenset(
-    {"text_generation", "classification", "embedding", "summarize"}
-)

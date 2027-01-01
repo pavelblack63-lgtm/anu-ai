@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   Moon,
-  RefreshCw,
   Server,
   Sun,
 } from "lucide-react";
@@ -25,7 +24,6 @@ import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
 import type {
   Channel,
-  HermesHealth,
   PublicSettings,
 } from "@/types";
 
@@ -44,11 +42,6 @@ export function SettingsPage() {
     queryFn: () => apiRequest<PublicSettings>("/settings/public"),
   });
 
-  const hermes = useQuery({
-    queryKey: ["hermes-health"],
-    queryFn: () => apiRequest<HermesHealth>("/hermes/health"),
-    retry: false,
-  });
 
   const channels = useQuery({
     queryKey: ["channels"],
@@ -127,35 +120,12 @@ export function SettingsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Activity className="h-4 w-4" /> Hermes
+              <Activity className="h-4 w-4" /> Codex
             </CardTitle>
-            <CardDescription>Живая проверка документированного /health.</CardDescription>
+            <CardDescription>Редакционный исполнитель MANU.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Включён в конфигурации</span>
-              <Flag ok={data.hermes_enabled} label={data.hermes_enabled ? "да" : "нет"} />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Состояние</span>
-              <Badge variant={hermes.data?.ok ? "success" : "warning"}>
-                {hermes.data?.ok ? "доступен" : hermes.data?.status ?? "неизвестно"}
-              </Badge>
-            </div>
-            {hermes.data?.detail ? (
-              <p className="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground">
-                {hermes.data.detail}
-              </p>
-            ) : null}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => hermes.refetch()}
-              disabled={hermes.isFetching}
-            >
-              <RefreshCw className="h-4 w-4" />
-              Проверить
-            </Button>
+          <CardContent>
+            <Flag ok={data.codex_configured} label={data.codex_configured ? "Подключён" : "Ожидает подключения"} />
           </CardContent>
         </Card>
 

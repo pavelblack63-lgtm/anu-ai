@@ -26,7 +26,6 @@ from app.api.routes import (
     dashboard,
     giveaways,
     health,
-    hermes,
     hourly_posts,
     import_routes,
     knowledge,
@@ -120,7 +119,6 @@ def create_app() -> FastAPI:
     app.include_router(channels.router, prefix="/api/v1", dependencies=protected)
     app.include_router(analysis.router, prefix="/api/v1", dependencies=protected)
     app.include_router(analytics.router, prefix="/api/v1", dependencies=protected)
-    app.include_router(hermes.router, prefix="/api/v1", dependencies=protected)
     app.include_router(agents.router, prefix="/api/v1", dependencies=protected)
     app.include_router(knowledge.router, prefix="/api/v1", dependencies=protected)
     app.include_router(media.router, prefix="/api/v1", dependencies=protected)

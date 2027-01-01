@@ -1,4 +1,4 @@
-"""API-тесты AI-слоя: агенты, Hermes, LLM-классификация, идеи, знания.
+"""API-тесты AI-слоя: агенты, Codex, LLM-классификация, идеи, знания.
 
 Внешние адаптеры подменяются через `app.dependency_overrides` — живые
 ключи и сеть не нужны.
@@ -13,10 +13,8 @@ import pytest
 from sqlalchemy import select
 
 from app.adapters.errors import AIUnavailable
-from app.adapters.hermes.base import HermesHealth
 from app.agents.orchestrator import AIResult
-from app.api.deps import get_hermes_adapter, get_llm_adapter, get_orchestrator
-from app.core.config import get_settings
+from app.api.deps import get_llm_adapter, get_orchestrator
 from app.domain.models import Channel, ImportedMessage, MessageTheme
 from app.main import app
 
@@ -74,14 +72,6 @@ class FailingOrchestrator:
 
     async def run(self, *args, **kwargs):
         raise AIUnavailable("нет исполнителя")
-
-
-class FakeHermes:
-    async def health_check(self):
-        return HermesHealth(ok=True, status="ok")
-
-    async def get_capabilities(self):
-        return {"features": ["runs"], "version": "test"}
 
 
 class FakeEmbedder:
@@ -161,36 +151,6 @@ async def test_agents_run_returns_503_without_ai(api_client, overrides) -> None:
         "/api/v1/agents/run", json={"task_type": "research", "payload": {}}
     )
     assert resp.status_code == 503
-
-
-# =====================================================================
-# Hermes
-# =====================================================================
-
-
-async def test_hermes_health_and_capabilities(api_client, overrides) -> None:
-    overrides[get_hermes_adapter] = lambda: FakeHermes()
-
-    resp = await api_client.get("/api/v1/hermes/health")
-    assert resp.status_code == 200
-    assert resp.json()["ok"] is True
-
-    resp = await api_client.get("/api/v1/hermes/capabilities")
-    assert resp.status_code == 200
-    assert resp.json()["capabilities"]["features"] == ["runs"]
-
-
-async def test_hermes_health_not_configured(api_client, overrides, monkeypatch) -> None:
-    """HERMES_ENABLED=false -> честный статус not_configured, без сетевой пробы."""
-    settings = get_settings()
-    monkeypatch.setattr(settings, "hermes_enabled", False)
-
-    resp = await api_client.get("/api/v1/hermes/health")
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["ok"] is False
-    assert body["status"] == "not_configured"
 
 
 # =====================================================================

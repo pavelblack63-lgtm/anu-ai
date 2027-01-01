@@ -41,7 +41,6 @@ PROVIDERS: dict[str, dict[str, str | None]] = {
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "api": "openai"},
     "anthropic": {"base_url": "https://api.anthropic.com/v1", "api": "anthropic"},
     "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta", "api": "gemini"},
-    "hermes": {"base_url": None, "api": "openai"},
     "custom": {"base_url": None, "api": "openai"},
 }
 
@@ -157,7 +156,7 @@ class ModelConfigService:
         self._validate(provider, purpose, priority)
 
         resolved_base = base_url or PROVIDERS[provider]["base_url"]
-        if provider in {"custom", "hermes"} and not resolved_base:
+        if provider == "custom" and not resolved_base:
             raise ModelConfigError(f"Для провайдера {provider} обязателен base_url")
 
         ciphertext = hint = None

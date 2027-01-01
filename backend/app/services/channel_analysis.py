@@ -420,7 +420,7 @@ class ChannelAnalysisService:
         batch_size: int = 20,
         timeout_seconds: int = 120,
     ) -> LLMClassificationOutcome:
-        """Классификация сообщений через AI-исполнитель (Hermes/LLM).
+        """Классификация сообщений через AI-исполнитель (Codex/LLM).
 
         Модель получает список сообщений и допустимые рубрики/сегменты,
         возвращает JSON вида ``{"items": [{"id", "rubric", "segment",
@@ -439,10 +439,10 @@ class ChannelAnalysisService:
             stmt = stmt.limit(limit)
         messages = list((await self.session.execute(stmt)).scalars().all())
 
-        # Нет ни Hermes, ни LLM — честный отказ, а не пустой отчёт
+        # Codex не подключён — честный отказ, а не пустой отчёт
         if getattr(runner, "is_available", True) is False:
             raise AIUnavailable(
-                "Классификация через AI невозможна: нет ни Hermes, ни LLM-провайдера"
+                "Классификация через AI невозможна: Codex не подключён"
             )
 
         if messages:

@@ -16,6 +16,7 @@ from app.schemas.dashboard import (
     DashboardStatus,
     DashboardSummaryOut,
 )
+from app.services.ai_runtime import codex_configured
 from app.services.channel_metrics import channel_summary
 from app.services.model_configs import ModelConfigService
 from app.services.primary_channel import primary_channel
@@ -83,7 +84,7 @@ async def dashboard_summary(
         knowledge=metrics.knowledge,
         status=DashboardStatus(
             database="ok",
-            hermes_enabled=settings.hermes_enabled,
+            codex_configured=codex_configured(),
             llm_configured=llm_source is not None,
             llm_source=llm_source,
             llm_model=llm_model,

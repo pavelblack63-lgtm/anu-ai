@@ -1,3 +1,5 @@
+> Исторический отчёт. Текущий запуск описан в инструкции по развёртыванию и ADR-007.
+
 # AUDIT_FIX_REPORT — выполнение AUDIT_AND_FIX.md (этапы 0–11)
 
 **Дата:** 2026-12-18
@@ -20,25 +22,25 @@
 - Секреты в Git отсутствуют (единственный «токен» — фикстура
   `123456789:***` в `tests/test_settings_telegram_api.py`).
 
-## Этап 1 — Интеграция MANU ↔ Hermes
+## Этап 1 — Интеграция MANU ↔ старый AI-исполнитель
 
 **Статус:** PASS — коммиты `96f0191`, `0f2c0ee`
 
-- `HttpHermesAdapter` приведён к реальному контракту Hermes API server:
+- `Httpстарый AI-исполнитель` приведён к реальному контракту старый AI-исполнитель API server:
   `POST /v1/runs` c `{"input", "instructions"}` и `Idempotency-Key` (ответ 202),
   строковый `output` нормализуется, `AdapterAuthError` на 401/403,
   health-статусы `ok` / `unreachable` / `timeout` / `unauthorized` /
   `protocol_error` / `not_configured`, поддержка маршрута `/p/<profile>`.
 - Сеть: `docker-compose.yml` — `extra_hosts: host.docker.internal:host-gateway`
-  у `backend`/`worker`, `HERMES_BASE_URL=http://host.docker.internal:8642/p/manu`.
-  Hermes API server слушает `172.17.0.1:8642` (docker0, не публичный интернет).
-  `docker-compose.hermes.yml`: `API_SERVER_HOST=0.0.0.0` внутри контейнера,
+  у `backend`/`worker`, `старый AI-исполнитель_BASE_URL=http://host.docker.internal:8642/p/manu`.
+  старый AI-исполнитель API server слушает `172.17.0.1:8642` (docker0, не публичный интернет).
+  `docker-compose.старый AI-исполнитель.yml`: `API_SERVER_HOST=0.0.0.0` внутри контейнера,
   порт наружу только `172.17.0.1:8642:8642`.
-- Живая проверка: `GET /api/v1/hermes/health` → `{"ok": true, "status": "ok"}`,
-  `/api/v1/hermes/capabilities` → 200.
+- Живая проверка: `GET /api/v1/старый AI-исполнитель/health` → `{"ok": true, "status": "ok"}`,
+  `/api/v1/старый AI-исполнитель/capabilities` → 200.
 - Тесты: `tests/test_adapters.py` (контракт, auth/protocol ошибки, префикс),
-  `tests/test_hermes_network_contract.py` (compose/сеть, токен публикации не в
-  Hermes-пути), `tests/test_ai_api.py::test_hermes_health_not_configured`.
+  `tests/test_старый AI-исполнитель_network_contract.py` (compose/сеть, токен публикации не в
+  старый AI-исполнитель-пути), `tests/test_ai_api.py::test_старый AI-исполнитель_health_not_configured`.
 
 ## Этап 2 — Единый источник настроек Telegram
 
@@ -152,13 +154,13 @@ backend (ruff + pytest) и frontend (vitest + tsc + vite build) — success.
 | B. Пост и approval | PASS — покрыто тестами outbox/approval (`test_notification_outbox`, `test_posts`, `test_approval_bot`) |
 | C. Ручная публикация | PASS — живая публикация одобренного поста `6ffc757e-12c3-4e44-b6ac-9d3ee414f616` через `POST /api/v1/publishing/posts/{id}` (OWNER): job `1de319f2-31da-4c1b-9405-f59a4ce2cceb`, `telegram_message_id=3313`, `https://t.me/manustylist/3313` → 200, пост `PUBLISHED`; остальные 4 APPROVED-поста оставлены владельцу |
 | D. Отложенная публикация | PASS — тест «флаг выключен после enqueue»: Telegram не вызывается, пост остаётся `SCHEDULED` |
-| E. Hermes | PASS — health ok; статусы `unreachable`/`timeout`/`unauthorized`/`protocol_error`/`not_configured` покрыты тестами |
+| E. старый AI-исполнитель | PASS — health ok; статусы `unreachable`/`timeout`/`unauthorized`/`protocol_error`/`not_configured` покрыты тестами |
 | F. Rate limiting | PASS — живая проверка login 429; окно восстановления (TTL 60 c); unit-тест `test_window_resets_after_expiry` |
 
 **Живое состояние после этапов:**
 - `alembic current` → `b4e6c2f8d1a3 (head)`
-- `/api/v1/health` → 200; `/api/v1/hermes/health` → `{"ok": true, "status": "ok"}`
-- `/api/v1/settings/public` → `auth_required: true`, `hermes_enabled: true`,
+- `/api/v1/health` → 200; `/api/v1/старый AI-исполнитель/health` → `{"ok": true, "status": "ok"}`
+- `/api/v1/settings/public` → `auth_required: true`, `старый AI-исполнитель_enabled: true`,
   `llm_configured: true`, `telegram_bot_configured: true`, `publishing_configured: true`
 - контейнеры: backend healthy, frontend healthy, worker/beat/telegram-bot running
 - beat: `publish-due-posts` (60 c) + `deliver-notification-outbox` (30 c)

@@ -42,14 +42,12 @@ Zustand. Компоненты оформлены в стиле shadcn/ui (лок
 | AI Assistant | задачи через `/agents/run`, честный показ 503 без ключей |
 | Медиатека | список, фильтры, ингест, права, usage-check, поиск/генерация (503 без провайдера) |
 | Журнал | аудит (только OWNER) |
-| Настройки | безопасные флаги, Hermes health, инструкции по `.env` |
 
 Темы: светлая/тёмная (Zustand + `localStorage`). Адаптивная боковая навигация.
 
 ## 2. Запуск локально
 
 ```bash
-# 1. Backend (порт 8000, Hermes занимает 8642)
 cd backend
 ../.venv/bin/python -m alembic upgrade head
 ENVIRONMENT=development \
@@ -113,3 +111,5 @@ AUTH_REQUIRED=true JWT_SECRET='...' uvicorn app.main:app --port 8000
 Этап 7: модели `posts` / `post_versions` / `approvals` / `publish_jobs`,
 неизменяемые версии и `content_hash`, инвалидация approval при изменении
 текста/медиа/даты/канала, календарь и редактор.
+
+Редакционные задачи выполняет Codex. Текущая конфигурация описана в ADR-007 и инструкции для службы Codex.

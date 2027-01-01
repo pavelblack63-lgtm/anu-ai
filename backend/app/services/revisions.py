@@ -29,7 +29,7 @@ from app.services.posts import REVISION, PostService, PostStateError
 
 logger = logging.getLogger(__name__)
 
-# Задача с ролью post_writer; разрешена без Hermes (ADR-006).
+# Задача с ролью post_writer; выполняется редакционным исполнителем.
 REWORK_TASK_TYPE = "text_generation"
 IMAGE_WIDTH = 1024
 IMAGE_HEIGHT = 1536

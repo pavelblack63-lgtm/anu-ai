@@ -61,7 +61,7 @@ class DashboardKnowledge(BaseModel):
 
 class DashboardStatus(BaseModel):
     database: str
-    hermes_enabled: bool
+    codex_configured: bool
     llm_configured: bool
     llm_source: Literal["database", "env"] | None = None
     llm_model: str | None = None

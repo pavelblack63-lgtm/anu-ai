@@ -84,7 +84,6 @@ REVISION ──submit──► IN_REVIEW   (открытый запрос зак
 остаётся в REVISION, ошибка показывается человеку (старое фото молча не остаётся).
 
 `RevisionReworkService` (`app/services/revisions.py`) вызывает `Orchestrator`
-с типом задачи `text_generation` (роль `post_writer`, разрешена без Hermes
 по ADR-006), `json_output=True`. В payload: комментарий ревьюера, текущие
 заголовок и текст (без подписи канала), номер раунда; ожидаемый ответ —
 `{"title": "...", "content": "..."}`.
@@ -100,7 +99,6 @@ REVISION ──submit──► IN_REVIEW   (открытый запрос зак
 публикация возвращается в IN_REVIEW, ревьюеры получают карточку. Аудит:
 `post_reworked_ai`.
 
-Если LLM/Hermes не настроены — `AIUnavailable` → HTTP 503, публикация
 остаётся в REVISION; никаких подмен и фейковых правок.
 
 ## 6. UI («Публикации»)
@@ -125,3 +123,5 @@ REVISION при правке, отмена закрывает запрос, ра
 После изменений пересобрать образы `backend`, `worker`, `beat`, `frontend`,
 `telegram_bot`, применить `alembic upgrade head` (миграция `a7c4e2d91f30`)
 и пересоздать контейнеры.
+
+Редакционные задачи выполняет Codex. Текущая конфигурация описана в ADR-007 и инструкции для службы Codex.

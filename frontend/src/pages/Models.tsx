@@ -23,7 +23,7 @@ import type {
   ModelUsageSummary,
 } from "@/types";
 
-const PROVIDERS = ["openai", "anthropic", "gemini", "openrouter", "hermes", "custom"] as const;
+const PROVIDERS = ["openai", "anthropic", "gemini", "openrouter", "custom"] as const;
 const PURPOSES = [
   "primary",
   "text",

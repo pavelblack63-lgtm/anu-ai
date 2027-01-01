@@ -1,4 +1,4 @@
-"""Ошибки внешних адаптеров (Hermes, LLM).
+"""Ошибки внешних адаптеров (Codex, LLM).
 
 Единая иерархия, чтобы сервисы MANU не зависели от конкретного транспорта.
 """
@@ -35,7 +35,7 @@ class AdapterUncertain(AdapterError):
 
 
 class AIUnavailable(AdapterError):
-    """Нет ни Hermes, ни LLM для выполнения задачи."""
+    """Codex не подключён для выполнения задачи."""
 
 
 class StorageError(AdapterError):

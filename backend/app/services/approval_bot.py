@@ -37,7 +37,13 @@ from app.core.config import get_settings
 from app.domain.media_rights import can_use_in_publication
 from app.domain.models import Post, PostRevision, PostVersion, TelegramApprovalMessage, User
 from app.services.auth import get_user_roles, write_audit
-from app.services.posts import PostError, PostNotFound, PostService, PostStateError, ReviewPhotoRequired
+from app.services.posts import (
+    PostError,
+    PostNotFound,
+    PostService,
+    PostStateError,
+    ReviewPhotoRequired,
+)
 
 logger = logging.getLogger("manu.approval_bot")
 

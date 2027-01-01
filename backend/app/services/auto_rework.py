@@ -34,7 +34,6 @@ async def auto_rework_post(
     if not get_settings().auto_rework_enabled:
         return None, "auto_rework_disabled"
     orchestrator = await build_orchestrator(session)
-    hermes = getattr(orchestrator, "hermes", None)
     try:
         post, _version, _meta = await RevisionReworkService(session, orchestrator).rework(
             post_id, actor
@@ -45,8 +44,5 @@ async def auto_rework_post(
         logger.warning("авто-доработка поста %s не удалась: %s", post_id, exc, exc_info=True)
         return None, str(exc)
     finally:
-        if hermes is not None:
-            try:
-                await hermes.aclose()
-            except Exception:  # pragma: no cover - закрытие клиента не критично
-                logger.debug("aclose Hermes-адаптера не удался", exc_info=True)
+        if orchestrator.llm is not None:
+            await orchestrator.llm.aclose()
